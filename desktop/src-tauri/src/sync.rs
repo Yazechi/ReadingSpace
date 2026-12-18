@@ -1,0 +1,94 @@
+use serde::{Deserialize, Serialize};
+use std::net::SocketAddr;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, UdpSocket};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PeerDevice {
+    pub device_id: String,
+    pub device_name: String,
+    pub ip: String,
+    pub port: u16,
+}
+
+pub async fn broadcast_presence(device_id: String, device_name: String) -> anyhow::Result<()> {
+    let socket = UdpSocket::bind("0.0.0.0:0").await?;
+    socket.set_broadcast(true)?;
+    let payload = serde_json::json!({
+        "app": "readingspace",
+        "deviceId": device_id,
+        "deviceName": device_name,
+        "port": 48292
+    })
+    .to_string();
+    socket
+        .send_to(payload.as_bytes(), "255.255.255.255:48291")
+        .await?;
+    Ok(())
+}
+
+pub async fn discover_peers(timeout_ms: u64) -> Vec<PeerDevice> {
+    let mut peers = Vec::new();
+    let Ok(socket) = UdpSocket::bind("0.0.0.0:48291").await else {
+        return peers;
+    };
+    let mut buf = [0u8; 1024];
+    let deadline = tokio::time::Instant::now() + tokio::time::Duration::from_millis(timeout_ms);
+
+    while tokio::time::Instant::now() < deadline {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        match tokio::time::timeout(remaining, socket.recv_from(&mut buf)).await {
+            Ok(Ok((len, addr))) => {
+                if let Ok(val) = serde_json::from_slice::<serde_json::Value>(&buf[..len]) {
+                    if val["app"].as_str() == Some("readingspace") {
+                        let device_id = val["deviceId"].as_str().unwrap_or_default().to_string();
+                        let device_name = val["deviceName"].as_str().unwrap_or("Peer").to_string();
+                        let port = val["port"].as_u64().unwrap_or(48292) as u16;
+                        if !peers.iter().any(|p: &PeerDevice| p.device_id == device_id) {
+                            peers.push(PeerDevice {
+                                device_id,
+                                device_name,
+                                ip: addr.ip().to_string(),
+                                port,
+                            });
+                        }
+                    }
+                }
+            }
+            _ => break,
+        }
+    }
+    peers
+}
+
+pub fn spawn_sync_server(library_json: String, progress_json: String) {
+    tokio::spawn(async move {
+        let addr: SocketAddr = "0.0.0.0:48292".parse().unwrap();
+        let Ok(listener) = TcpListener::bind(addr).await else {
+            return;
+        };
+        loop {
+            if let Ok((mut stream, _)) = listener.accept().await {
+                let lib = library_json.clone();
+                let prog = progress_json.clone();
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 2048];
+                    let _ = stream.read(&mut buf).await;
+                    let req = String::from_utf8_lossy(&buf);
+                    let body = if req.contains("GET /sync/manifest") {
+                        serde_json::json!({ "status": "ok", "version": 2 }).to_string()
+                    } else {
+                        serde_json::json!({ "library": lib, "progress": prog }).to_string()
+                    };
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
+                        body.len(),
+                        body
+                    );
+                    let _ = stream.write_all(resp.as_bytes()).await;
+                });
+            }
+        }
+    });
+}
