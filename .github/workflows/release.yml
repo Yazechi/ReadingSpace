@@ -31,8 +31,8 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           projectPath: desktop
-          tagName: v2.0.0
-          releaseName: "ReadingSpace v2.0.0"
+          tagName: ${{ github.ref_name }}
+          releaseName: "ReadingSpace ${{ github.ref_name }}"
           releaseBody: "Local-first Manga & Light Novel Reader for Windows and Android."
           releaseDraft: true
           prerelease: false
@@ -49,15 +49,17 @@ jobs:
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.10.2"
 
       - name: Build Android APK
         working-directory: android
-        run: gradle assembleRelease
+        run: gradle assembleDebug
 
       - name: Upload APK to Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v2.0.0
-          files: android/app/build/outputs/apk/release/*.apk
+          tag_name: ${{ github.ref_name }}
+          files: android/app/build/outputs/apk/debug/*.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
