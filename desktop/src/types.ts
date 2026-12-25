@@ -2,14 +2,25 @@ export type MediaType = "manga" | "novel";
 
 export type AppTheme = "obsidian" | "daylight" | "dusk-slate" | "warm-paper";
 
+export type NovelCanvasTheme = "daylight" | "warm-paper" | "dusk-slate" | "oled-ink";
+
+export type NovelFontFamily = "literata" | "source-serif" | "inter" | "system";
+
 export type MangaReaderMode = "paged-rtl" | "paged-ltr" | "double-page" | "webtoon";
 export type NovelReaderMode = "novel-scroll" | "novel-paged";
+
+export type TabId = "library" | "updates" | "browse" | "downloads" | "stats" | "settings";
 
 export interface ReaderOverride {
   mode?: string;
   fontSize?: number;
   lineHeight?: number;
-  novelTheme?: string;
+  novelTheme?: NovelCanvasTheme;
+  fontFamily?: NovelFontFamily;
+  measure?: number;
+  textAlign?: "left" | "justify";
+  fitWidth?: number;
+  shiftSpread?: boolean;
 }
 
 export interface Series {
@@ -29,6 +40,7 @@ export interface Series {
   totalChapters: number;
   addedAt: number;
   updatedAt: number;
+  referer?: string;
   readerOverride?: ReaderOverride;
 }
 
@@ -78,10 +90,26 @@ export interface SettingsData {
   theme: AppTheme;
   defaultMangaMode: MangaReaderMode;
   defaultNovelMode: NovelReaderMode;
+  defaultNovelFont?: NovelFontFamily;
   incognito: boolean;
   deviceId: string;
   deviceName: string;
   dataSaver: boolean;
+}
+
+export type SourceHealthStatus = "online" | "blocked" | "cloudflare" | "offline" | "checking" | "unknown";
+
+export interface SourceInfo {
+  id: string;
+  name: string;
+  mediaType: MediaType;
+  baseUrl?: string;
+  status?: SourceHealthStatus | string;
+  healthy?: boolean;
+  isDefault?: boolean;
+  latencyMs?: number;
+  message?: string;
+  referer?: string;
 }
 
 export interface SourceSeries {
@@ -94,6 +122,7 @@ export interface SourceSeries {
   status: string;
   mediaType: MediaType;
   tags: string[];
+  referer?: string;
 }
 
 export interface SourceChapter {
@@ -109,6 +138,29 @@ export interface ChapterContent {
   mediaType: MediaType;
   pages: string[];
   htmlContent?: string;
+  referer?: string;
+}
+
+export type DownloadStatus = "queued" | "downloading" | "paused" | "completed" | "failed";
+
+export interface DownloadItem {
+  id: string;
+  seriesId: string;
+  seriesTitle: string;
+  seriesCoverUrl?: string;
+  sourceId: string;
+  chapterId: string;
+  chapterNumber: string;
+  chapterTitle: string;
+  mediaType: MediaType;
+  status: DownloadStatus;
+  progress: number; // 0..100
+  pagesDownloaded?: number;
+  totalPages?: number;
+  sizeBytes?: number;
+  error?: string;
+  createdAt: number;
+  updatedAt: number;
 }
 
 export interface PeerDevice {
@@ -116,4 +168,32 @@ export interface PeerDevice {
   deviceName: string;
   ip: string;
   port: number;
+}
+
+export interface SyncResult {
+  success?: boolean;
+  mergedSeries?: number;
+  mergedProgress?: number;
+  mergedCollections?: number;
+  message?: string;
+  syncedAt?: number;
+}
+
+export interface ToastItem {
+  id: string;
+  message: string;
+  type: "info" | "error" | "success";
+  actionLabel?: string;
+  onAction?: () => void;
+}
+
+export interface UpdateEntry {
+  key: string;
+  series: Series;
+  chapterId: string;
+  chapterNumber: string;
+  chapterTitle: string;
+  timestamp: number;
+  completed: boolean;
+  progressPercent: number;
 }

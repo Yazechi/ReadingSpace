@@ -4,157 +4,536 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Book
-import androidx.compose.material.icons.filled.Explore
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
+import androidx.compose.material.icons.outlined.Book
+import androidx.compose.material.icons.outlined.Explore
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Update
+import androidx.compose.material3.Icon
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
-import coil.compose.AsyncImage
+import coil.Coil
+import coil.ImageLoader
+import com.readingspace.app.data.ChapterProgress
+import com.readingspace.app.data.DownloadItem
 import com.readingspace.app.data.LocalStorage
 import com.readingspace.app.data.Series
-import com.readingspace.app.data.SourceSeries
+import com.readingspace.app.data.SourceChapter
+import com.readingspace.app.data.SourceHealth
+import com.readingspace.app.data.UpdateEntry
+import com.readingspace.app.data.downloadKey
+import com.readingspace.app.data.progressKey
 import com.readingspace.app.sources.SourceClient
+import com.readingspace.app.ui.components.HairlineDivider
+import com.readingspace.app.ui.screens.BrowseScreen
+import com.readingspace.app.ui.screens.LibraryScreen
+import com.readingspace.app.ui.screens.ReaderScreen
+import com.readingspace.app.ui.screens.SeriesDetailScreen
+import com.readingspace.app.ui.screens.SettingsAndStatsScreen
+import com.readingspace.app.ui.screens.UpdatesAndDownloadsScreen
+import com.readingspace.app.ui.theme.ReadingSpaceTheme
 import kotlinx.coroutines.launch
+import okhttp3.OkHttpClient
+import java.util.concurrent.TimeUnit
+
+private data class ReaderSession(
+    val series: Series,
+    val chapter: SourceChapter,
+    val chapterList: List<SourceChapter>
+)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        // Configure global Coil ImageLoader with realistic browser User-Agent
+        val imageOkHttp = OkHttpClient.Builder()
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .addInterceptor { chain ->
+                val original = chain.request()
+                val req = if (original.header("User-Agent") == null) {
+                    original.newBuilder()
+                        .header("User-Agent", SourceClient.USER_AGENT)
+                        .build()
+                } else {
+                    original
+                }
+                chain.proceed(req)
+            }
+            .build()
+        Coil.setImageLoader(
+            ImageLoader.Builder(this)
+                .okHttpClient(imageOkHttp)
+                .crossfade(true)
+                .build()
+        )
+
         val storage = LocalStorage(this)
         setContent {
-            var isDark by remember { mutableStateOf(true) }
-            val colors = if (isDark) {
-                darkColorScheme(
-                    background = Color(0xFF0C0D10),
-                    surface = Color(0xFF14161B),
-                    primary = Color(0xFFE5484D)
-                )
-            } else {
-                lightColorScheme(
-                    background = Color(0xFFF7F8FA),
-                    surface = Color(0xFFFFFFFF),
-                    primary = Color(0xFFE5484D)
-                )
-            }
+            val initialSettings = remember { storage.loadSettings() }
+            var settings by remember { mutableStateOf(initialSettings) }
 
-            MaterialTheme(colorScheme = colors) {
-                ReadingSpaceApp(storage = storage, isDark = isDark, onToggleTheme = { isDark = !isDark })
+            ReadingSpaceTheme(themeId = settings.theme) {
+                ReadingSpaceApp(
+                    storage = storage,
+                    settings = settings,
+                    onUpdateSettings = { next ->
+                        settings = next
+                        storage.saveSettings(next)
+                    }
+                )
             }
         }
     }
 }
 
 @Composable
-fun ReadingSpaceApp(storage: LocalStorage, isDark: Boolean, onToggleTheme: () -> Unit) {
-    var tab by remember { mutableIntStateOf(0) }
-    var library by remember { mutableStateOf(storage.loadLibrary()) }
-    var searchQuery by remember { mutableStateOf("") }
-    var searchResults by remember { mutableStateOf<List<SourceSeries>>(emptyList()) }
+private fun ReadingSpaceApp(
+    storage: LocalStorage,
+    settings: com.readingspace.app.data.SettingsData,
+    onUpdateSettings: (com.readingspace.app.data.SettingsData) -> Unit
+) {
+    val p = ReadingSpaceTheme.palette
     val scope = rememberCoroutineScope()
 
-    Scaffold(
-        bottomBar = {
-            NavigationBar {
-                NavigationBarItem(selected = tab == 0, onClick = { tab = 0 }, icon = { Icon(Icons.Default.Book, null) }, label = { Text("Library") })
-                NavigationBarItem(selected = tab == 1, onClick = { tab = 1 }, icon = { Icon(Icons.Default.Explore, null) }, label = { Text("Browse") })
-                NavigationBarItem(selected = tab == 2, onClick = { tab = 2 }, icon = { Icon(Icons.Default.Settings, null) }, label = { Text("Sync & Settings") })
+    var tab by remember { mutableIntStateOf(0) } // 0=Library, 1=Updates/DL, 2=Browse, 3=Settings
+    var library by remember { mutableStateOf(storage.loadLibrary()) }
+    var progress by remember { mutableStateOf(storage.loadProgress()) }
+    var achievements by remember { mutableStateOf(storage.loadAchievements()) }
+    var downloads by remember { mutableStateOf(storage.loadDownloads()) }
+    var updates by remember { mutableStateOf(storage.loadUpdates()) }
+    var totalStorageBytes by remember { mutableLongStateOf(storage.totalDownloadsSizeBytes()) }
+    var isCheckingUpdates by remember { mutableStateOf(false) }
+
+    val sourceHealth = remember { mutableStateMapOf<String, SourceHealth>() }
+
+    var detailSeries by remember { mutableStateOf<Series?>(null) }
+    var readerSession by remember { mutableStateOf<ReaderSession?>(null) }
+
+    val libraryIds = remember(library.series) { library.series.map { it.id }.toSet() }
+    val downloadMap = remember(downloads.items) { downloads.items.associateBy { it.id } }
+
+    fun saveLibraryState(next: com.readingspace.app.data.LibraryData) {
+        library = next
+        storage.saveLibrary(next)
+    }
+
+    fun updateSeriesInLibrary(updated: Series) {
+        val exists = library.series.any { it.id == updated.id }
+        if (!exists) return
+        val nextList = library.series.map {
+            if (it.id == updated.id) updated.copy(updatedAt = System.currentTimeMillis()) else it
+        }
+        saveLibraryState(library.copy(series = nextList))
+    }
+
+    fun recordChapterProgress(
+        series: Series,
+        chapter: SourceChapter,
+        currentPage: Int,
+        totalPages: Int,
+        scrollPercent: Float,
+        completed: Boolean
+    ) {
+        if (settings.incognito) return
+        val key = progressKey(series.id, chapter.id)
+        val prev = progress.items[key]
+        val wasCompleted = prev?.completed == true
+        val pageGain = if (series.mediaType == "manga" && currentPage > (prev?.currentPage ?: -1)) {
+            (currentPage - (prev?.currentPage ?: -1)).coerceIn(0, 5)
+        } else 0
+        val chapterGain = if (completed && !wasCompleted) 1 else 0
+
+        val nextItem = ChapterProgress(
+            seriesId = series.id,
+            chapterId = chapter.id,
+            chapterNumber = chapter.number,
+            chapterTitle = chapter.title,
+            currentPage = currentPage,
+            totalPages = totalPages,
+            scrollPercent = scrollPercent,
+            completed = completed || wasCompleted,
+            updatedAt = System.currentTimeMillis()
+        )
+        val nextItems = progress.items.toMutableMap().apply { put(key, nextItem) }
+        val nextHistory = (listOf(series.id) + progress.history.filterNot { it == series.id }).take(50)
+        val nextProg = progress.copy(items = nextItems, history = nextHistory, updatedAt = System.currentTimeMillis())
+        progress = nextProg
+        storage.saveProgress(nextProg)
+
+        if (chapterGain > 0 || pageGain > 0) {
+            achievements = storage.recordReadingActivity(achievements, chapterGain, pageGain)
+        }
+
+        if (chapterGain > 0 && series.id in libraryIds) {
+            val readCount = nextItems.values.count { it.seriesId == series.id && it.completed }
+            val existing = library.series.find { it.id == series.id }
+            if (existing != null) {
+                val unread = (existing.totalChapters - readCount).coerceAtLeast(0)
+                updateSeriesInLibrary(existing.copy(unreadCount = unread))
             }
         }
-    ) { padding ->
-        Box(modifier = Modifier.fillMaxSize().padding(padding).background(MaterialTheme.colorScheme.background)) {
-            when (tab) {
-                0 -> {
-                    if (library.series.isEmpty()) {
-                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Text("Your library is empty. Tap Browse to add series.", color = MaterialTheme.colorScheme.onBackground)
-                        }
-                    } else {
-                        LazyVerticalGrid(columns = GridCells.Fixed(3), contentPadding = PaddingValues(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(library.series) { item ->
-                                Column(modifier = Modifier.clickable { }) {
-                                    AsyncImage(
-                                        model = item.coverUrl,
-                                        contentDescription = item.title,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxWidth().aspectRatio(2f / 3f)
-                                    )
-                                    Text(item.title, maxLines = 2, style = MaterialTheme.typography.bodySmall)
-                                }
-                            }
-                        }
+    }
+
+    fun startDownload(series: Series, chapter: SourceChapter) {
+        val id = downloadKey(series.id, chapter.id)
+        val initial = DownloadItem(
+            id = id,
+            seriesId = series.id,
+            seriesTitle = series.title,
+            sourceId = series.sourceId,
+            mediaType = series.mediaType,
+            chapterId = chapter.id,
+            chapterNumber = chapter.number,
+            chapterTitle = chapter.title,
+            status = "downloading",
+            progress = 0f,
+            updatedAt = System.currentTimeMillis()
+        )
+        val nextItems = downloads.items.filterNot { it.id == id } + initial
+        downloads = downloads.copy(items = nextItems)
+        storage.saveDownloads(downloads)
+
+        scope.launch {
+            val res = SourceClient.downloadChapterToCache(
+                storage = storage,
+                seriesId = series.id,
+                sourceId = series.sourceId,
+                chapterId = chapter.id,
+                dataSaver = settings.dataSaver,
+                onProgress = { prog ->
+                    val updatedList = downloads.items.map { item ->
+                        if (item.id == id) item.copy(progress = prog, status = "downloading") else item
                     }
+                    downloads = downloads.copy(items = updatedList)
                 }
-                1 -> {
-                    Column(Modifier.fillMaxSize().padding(12.dp)) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedTextField(
-                                value = searchQuery,
-                                onValueChange = { searchQuery = it },
-                                placeholder = { Text("Search MangaDex...") },
-                                modifier = Modifier.weight(1f),
-                                singleLine = true
+            )
+            val finished = res.fold(
+                onSuccess = { (pageCount, bytes) ->
+                    initial.copy(
+                        status = "completed",
+                        progress = 1f,
+                        pageCount = pageCount,
+                        sizeBytes = bytes,
+                        error = null,
+                        updatedAt = System.currentTimeMillis()
+                    )
+                },
+                onFailure = { err ->
+                    initial.copy(
+                        status = "failed",
+                        error = err.message ?: "Download failed",
+                        updatedAt = System.currentTimeMillis()
+                    )
+                }
+            )
+            val finalList = downloads.items.filterNot { it.id == id } + finished
+            downloads = downloads.copy(items = finalList)
+            storage.saveDownloads(downloads)
+            totalStorageBytes = storage.totalDownloadsSizeBytes()
+        }
+    }
+
+    fun deleteDownload(seriesId: String, chapterId: String) {
+        val id = downloadKey(seriesId, chapterId)
+        storage.deleteOfflineChapter(seriesId, chapterId)
+        val next = downloads.copy(items = downloads.items.filterNot { it.id == id })
+        downloads = next
+        storage.saveDownloads(next)
+        totalStorageBytes = storage.totalDownloadsSizeBytes()
+    }
+
+    fun checkLibraryUpdates() {
+        if (isCheckingUpdates || library.series.isEmpty()) return
+        scope.launch {
+            isCheckingUpdates = true
+            val found = mutableListOf<UpdateEntry>()
+            val existingIds = updates.items.map { it.id }.toSet()
+            for (s in library.series) {
+                SourceClient.getChapters(s.sourceId, s.externalId).onSuccess { chapters ->
+                    if (chapters.isNotEmpty()) {
+                        val readCount = chapters.count { ch ->
+                            progress.items[progressKey(s.id, ch.id)]?.completed == true
+                        }
+                        val unread = (chapters.size - readCount).coerceAtLeast(0)
+                        if (chapters.size != s.totalChapters || unread != s.unreadCount) {
+                            updateSeriesInLibrary(s.copy(totalChapters = chapters.size, unreadCount = unread))
+                        }
+                        val latest = chapters.maxByOrNull { it.number.toFloatOrNull() ?: 0f } ?: chapters.first()
+                        val entryId = "${s.id}::${latest.id}"
+                        if (entryId !in existingIds) {
+                            found.add(
+                                UpdateEntry(
+                                    id = entryId,
+                                    seriesId = s.id,
+                                    seriesTitle = s.title,
+                                    coverUrl = s.coverUrl,
+                                    sourceId = s.sourceId,
+                                    mediaType = s.mediaType,
+                                    chapterId = latest.id,
+                                    chapterNumber = latest.number,
+                                    chapterTitle = latest.title,
+                                    foundAt = System.currentTimeMillis()
+                                )
                             )
-                            Button(onClick = {
-                                scope.launch {
-                                    searchResults = SourceClient.search("mangadex", searchQuery)
-                                }
-                            }) {
-                                Text("Search")
-                            }
                         }
-                        Spacer(Modifier.height(12.dp))
-                        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(searchResults) { res ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().clickable {
-                                        val updated = library.copy(
-                                            series = library.series + Series(
-                                                id = "${res.sourceId}:${res.externalId}",
-                                                sourceId = res.sourceId,
-                                                externalId = res.externalId,
-                                                title = res.title,
-                                                author = res.author,
-                                                coverUrl = res.coverUrl,
-                                                mediaType = res.mediaType
-                                            )
-                                        )
-                                        library = updated
-                                        storage.saveLibrary(updated)
-                                    }.padding(8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    AsyncImage(model = res.coverUrl, contentDescription = null, modifier = Modifier.size(48.dp, 72.dp), contentScale = ContentScale.Crop)
-                                    Spacer(Modifier.width(12.dp))
-                                    Text(res.title, style = MaterialTheme.typography.bodyMedium)
-                                }
-                            }
-                        }
-                    }
-                }
-                2 -> {
-                    Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text("Theme Switcher", style = MaterialTheme.typography.titleMedium)
-                        Button(onClick = onToggleTheme) {
-                            Text(if (isDark) "Switch to Studio Daylight" else "Switch to Archival Obsidian")
-                        }
-                        HorizontalDivider()
-                        Text("LAN / Wi-Fi Sync", style = MaterialTheme.typography.titleMedium)
-                        Text("Ready to sync local JSON library with ReadingSpace Desktop.", style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }
+            val merged = (found + updates.items).distinctBy { it.id }.take(100)
+            val nextUpdates = updates.copy(items = merged, lastCheckedAt = System.currentTimeMillis())
+            updates = nextUpdates
+            storage.saveUpdates(nextUpdates)
+            isCheckingUpdates = false
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(p.background)
+    ) {
+        Scaffold(
+            containerColor = p.background,
+            bottomBar = {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    HairlineDivider()
+                    NavigationBar(
+                        containerColor = p.surface,
+                        tonalElevation = 0.dp
+                    ) {
+                        val navColors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = p.accent,
+                            selectedTextColor = p.accent,
+                            unselectedIconColor = p.inkMuted,
+                            unselectedTextColor = p.inkMuted,
+                            indicatorColor = p.accentSoft
+                        )
+                        NavigationBarItem(
+                            selected = tab == 0,
+                            onClick = { tab = 0 },
+                            icon = { Icon(Icons.Outlined.Book, contentDescription = "Library") },
+                            label = { Text("Library") },
+                            colors = navColors
+                        )
+                        NavigationBarItem(
+                            selected = tab == 1,
+                            onClick = { tab = 1 },
+                            icon = { Icon(Icons.Outlined.Update, contentDescription = "Updates") },
+                            label = { Text("Updates") },
+                            colors = navColors
+                        )
+                        NavigationBarItem(
+                            selected = tab == 2,
+                            onClick = { tab = 2 },
+                            icon = { Icon(Icons.Outlined.Explore, contentDescription = "Browse") },
+                            label = { Text("Browse") },
+                            colors = navColors
+                        )
+                        NavigationBarItem(
+                            selected = tab == 3,
+                            onClick = { tab = 3 },
+                            icon = { Icon(Icons.Outlined.Settings, contentDescription = "Settings") },
+                            label = { Text("Settings") },
+                            colors = navColors
+                        )
+                    }
+                }
+            }
+        ) { padding ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+            ) {
+                when (tab) {
+                    0 -> LibraryScreen(
+                        library = library,
+                        progress = progress,
+                        onOpenSeries = { detailSeries = it },
+                        onResumeSeries = { s, prog ->
+                            val ch = SourceChapter(
+                                id = prog.chapterId,
+                                number = prog.chapterNumber,
+                                title = prog.chapterTitle
+                            )
+                            readerSession = ReaderSession(s, ch, listOf(ch))
+                        },
+                        onAddCollection = { col ->
+                            if (col !in library.collections) {
+                                saveLibraryState(library.copy(collections = library.collections + col))
+                            }
+                        },
+                        onNavigateBrowse = { tab = 2 }
+                    )
+
+                    1 -> UpdatesAndDownloadsScreen(
+                        updates = updates,
+                        isCheckingUpdates = isCheckingUpdates,
+                        downloads = downloads,
+                        totalStorageBytes = totalStorageBytes,
+                        onCheckUpdates = { checkLibraryUpdates() },
+                        onOpenUpdate = { entry ->
+                            val s = library.series.find { it.id == entry.seriesId }
+                            if (s != null) {
+                                val ch = SourceChapter(
+                                    id = entry.chapterId,
+                                    number = entry.chapterNumber,
+                                    title = entry.chapterTitle
+                                )
+                                readerSession = ReaderSession(s, ch, listOf(ch))
+                            }
+                        },
+                        onOpenDownload = { dl ->
+                            val s = library.series.find { it.id == dl.seriesId } ?: Series(
+                                id = dl.seriesId,
+                                sourceId = dl.sourceId,
+                                externalId = dl.seriesId.substringAfter(":"),
+                                title = dl.seriesTitle,
+                                mediaType = dl.mediaType
+                            )
+                            val ch = SourceChapter(
+                                id = dl.chapterId,
+                                number = dl.chapterNumber,
+                                title = dl.chapterTitle
+                            )
+                            readerSession = ReaderSession(s, ch, listOf(ch))
+                        },
+                        onRetryDownload = { dl ->
+                            val s = library.series.find { it.id == dl.seriesId } ?: Series(
+                                id = dl.seriesId,
+                                sourceId = dl.sourceId,
+                                externalId = dl.seriesId.substringAfter(":"),
+                                title = dl.seriesTitle,
+                                mediaType = dl.mediaType
+                            )
+                            val ch = SourceChapter(
+                                id = dl.chapterId,
+                                number = dl.chapterNumber,
+                                title = dl.chapterTitle
+                            )
+                            startDownload(s, ch)
+                        },
+                        onDeleteDownload = { dl -> deleteDownload(dl.seriesId, dl.chapterId) },
+                        onPurgeAllDownloads = {
+                            downloads = storage.purgeAllDownloads()
+                            totalStorageBytes = storage.totalDownloadsSizeBytes()
+                        }
+                    )
+
+                    2 -> BrowseScreen(
+                        libraryIds = libraryIds,
+                        sourceHealth = sourceHealth,
+                        onHealthUpdated = { h -> sourceHealth[h.sourceId] = h },
+                        onSelectResult = { res ->
+                            val id = "${res.sourceId}:${res.externalId}"
+                            val existing = library.series.find { it.id == id }
+                            detailSeries = existing ?: Series(
+                                id = id,
+                                sourceId = res.sourceId,
+                                externalId = res.externalId,
+                                title = res.title,
+                                author = res.author,
+                                coverUrl = res.coverUrl,
+                                synopsis = res.synopsis,
+                                status = res.status,
+                                mediaType = res.mediaType,
+                                tags = res.tags,
+                                collections = listOf("Reading")
+                            )
+                        }
+                    )
+
+                    3 -> SettingsAndStatsScreen(
+                        storage = storage,
+                        settings = settings,
+                        library = library,
+                        progress = progress,
+                        achievements = achievements,
+                        totalStorageBytes = totalStorageBytes,
+                        sourceHealth = sourceHealth,
+                        onUpdateSettings = onUpdateSettings,
+                        onHealthUpdated = { h -> sourceHealth[h.sourceId] = h },
+                        onDataImported = { lib, prog, ach ->
+                            library = lib
+                            progress = prog
+                            achievements = ach
+                        }
+                    )
+                }
+            }
+        }
+
+        // Overlay 1: Series Detail (supports both preview & saved series)
+        detailSeries?.let { activeSeries ->
+            SeriesDetailScreen(
+                series = activeSeries,
+                isInLibrary = activeSeries.id in libraryIds,
+                allCollections = library.collections,
+                progress = progress,
+                downloads = downloadMap,
+                onBack = { detailSeries = null },
+                onAddToLibrary = { toAdd ->
+                    if (toAdd.id !in libraryIds) {
+                        val saved = toAdd.copy(addedAt = System.currentTimeMillis(), updatedAt = System.currentTimeMillis())
+                        saveLibraryState(library.copy(series = library.series + saved))
+                        detailSeries = saved
+                    }
+                },
+                onRemoveFromLibrary = { toRemove ->
+                    saveLibraryState(library.copy(series = library.series.filterNot { it.id == toRemove.id }))
+                },
+                onUpdateSeries = { updated ->
+                    updateSeriesInLibrary(updated)
+                    detailSeries = updated
+                },
+                onReadChapter = { s, ch, list ->
+                    readerSession = ReaderSession(s, ch, list)
+                },
+                onToggleChapterRead = { s, ch, markRead ->
+                    recordChapterProgress(s, ch, if (markRead) 1 else 0, 1, if (markRead) 1f else 0f, markRead)
+                },
+                onDownloadChapter = { s, ch -> startDownload(s, ch) },
+                onDeleteChapterDownload = { s, ch -> deleteDownload(s.id, ch.id) }
+            )
+        }
+
+        // Overlay 2: Full-screen Reader
+        readerSession?.let { session ->
+            val key = progressKey(session.series.id, session.chapter.id)
+            ReaderScreen(
+                storage = storage,
+                series = session.series,
+                initialChapter = session.chapter,
+                chapterList = session.chapterList,
+                settings = settings,
+                initialProgress = progress.items[key],
+                onBack = { readerSession = null },
+                onProgressChange = { s, ch, pg, total, pct, done ->
+                    recordChapterProgress(s, ch, pg, total, pct, done)
+                },
+                onUpdateSettings = onUpdateSettings
+            )
         }
     }
 }

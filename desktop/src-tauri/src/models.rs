@@ -11,10 +11,13 @@ pub enum MediaType {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReaderOverride {
-    pub mode: Option<String>, // "paged-rtl" | "paged-ltr" | "double-page" | "webtoon" | "novel-scroll" | "novel-paged"
+    pub mode: Option<String>,
     pub font_size: Option<u32>,
     pub line_height: Option<f32>,
-    pub novel_theme: Option<String>, // "daylight" | "warm-paper" | "dusk-slate" | "oled-ink"
+    pub novel_theme: Option<String>,
+    pub font_family: Option<String>,
+    pub measure: Option<u32>,
+    pub text_align: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -37,6 +40,7 @@ pub struct Series {
     pub added_at: i64,
     pub updated_at: i64,
     pub reader_override: Option<ReaderOverride>,
+    pub referer: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -64,8 +68,8 @@ pub struct LibraryData {
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct ProgressData {
-    pub items: HashMap<String, ChapterProgress>, // key: "{series_id}:{chapter_id}"
-    pub history: Vec<String>,                    // ordered series_ids
+    pub items: HashMap<String, ChapterProgress>,
+    pub history: Vec<String>,
     pub updated_at: i64,
 }
 
@@ -94,9 +98,11 @@ pub struct AchievementsData {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SettingsData {
-    pub theme: String, // "obsidian" | "daylight" | "warm-paper" | "dusk-slate"
+    pub theme: String,
     pub default_manga_mode: String,
     pub default_novel_mode: String,
+    pub default_novel_theme: Option<String>,
+    pub default_novel_font: Option<String>,
     pub incognito: bool,
     pub device_id: String,
     pub device_name: String,
@@ -109,12 +115,28 @@ impl Default for SettingsData {
             theme: "obsidian".to_string(),
             default_manga_mode: "paged-rtl".to_string(),
             default_novel_mode: "novel-scroll".to_string(),
+            default_novel_theme: Some("warm-paper".to_string()),
+            default_novel_font: Some("literata".to_string()),
             incognito: false,
             device_id: uuid::Uuid::new_v4().to_string(),
             device_name: "Desktop".to_string(),
             data_saver: false,
         }
     }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SourceInfo {
+    pub id: String,
+    pub name: String,
+    pub media_type: MediaType,
+    pub base_url: String,
+    pub status: String, // "online" | "blocked" | "cloudflare" | "error" | "unknown"
+    pub status_message: Option<String>,
+    pub is_default: bool,
+    pub supports_popular: bool,
+    pub referer: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -140,12 +162,44 @@ pub struct SourceSeries {
     pub status: String,
     pub media_type: MediaType,
     pub tags: Vec<String>,
+    pub referer: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChapterContent {
     pub media_type: MediaType,
-    pub pages: Vec<String>,       // for Manga
-    pub html_content: Option<String>, // for Light Novel
+    pub pages: Vec<String>,
+    pub html_content: Option<String>,
+    pub referer: Option<String>,
+    pub next_chapter_id: Option<String>,
+    pub prev_chapter_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DownloadItem {
+    pub series_id: String,
+    pub chapter_id: String,
+    pub series_title: String,
+    pub chapter_number: String,
+    pub chapter_title: String,
+    pub source_id: String,
+    pub media_type: MediaType,
+    pub status: String, // "queued" | "downloading" | "completed" | "failed" | "paused"
+    pub progress: u32,
+    pub total: u32,
+    pub error: Option<String>,
+    pub saved_path: Option<String>,
+    pub bytes: u64,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncResult {
+    pub success: bool,
+    pub message: String,
+    pub series_merged: u32,
+    pub progress_merged: u32,
 }

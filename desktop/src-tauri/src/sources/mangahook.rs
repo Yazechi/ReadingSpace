@@ -1,33 +1,52 @@
 use crate::models::{ChapterContent, MediaType, SourceChapter, SourceSeries};
-use anyhow::Result;
+use crate::proxy::BROWSER_UA;
+use anyhow::{anyhow, Result};
 use scraper::{Html, Selector};
+use std::time::Duration;
 
-const BASE_URL: &str = "https://ww6.mangakakalot.tv";
+const BASE_URL: &str = "https://www.natomanga.com";
 
 fn client() -> Result<reqwest::Client> {
     Ok(reqwest::Client::builder()
-        .user_agent("ReadingSpace/2.0")
+        .user_agent(BROWSER_UA)
+        .timeout(Duration::from_secs(12))
         .build()?)
 }
 
-pub async fn search(query: &str) -> Result<Vec<SourceSeries>> {
+fn format_err(e: reqwest::Error) -> anyhow::Error {
+    let msg = e.to_string();
+    if msg.to_lowercase().contains("certificate") || msg.to_lowercase().contains("invalid peer") {
+        anyhow!("MangaHook/Natomanga is blocked on this network (ISP SSL intercept). Use WeebCentral or MangaKatana.")
+    } else {
+        anyhow!("MangaHook error: {}", msg)
+    }
+}
+
+pub async fn get_popular(_page: u32) -> Result<Vec<SourceSeries>> {
+    search("", 1).await
+}
+
+pub async fn search(query: &str, _page: u32) -> Result<Vec<SourceSeries>> {
     let q = query.trim().replace(' ', "_");
-    let url = format!("{}/search/{}", BASE_URL, q);
-    let html = client()?.get(&url).send().await?.text().await?;
+    let url = if q.is_empty() {
+        format!("{}/genre/all", BASE_URL)
+    } else {
+        format!("{}/search/story/{}", BASE_URL, q)
+    };
+    let html = client()?.get(&url).send().await.map_err(format_err)?.text().await.map_err(format_err)?;
     let doc = Html::parse_document(&html);
 
-    let item_sel = Selector::parse(".story_item").unwrap();
-    let title_sel = Selector::parse(".story_name a").unwrap();
+    let item_sel = Selector::parse(".story_item, .list-truyen-item-wrap").unwrap();
+    let title_sel = Selector::parse(".story_name a, h3 a").unwrap();
     let img_sel = Selector::parse("img").unwrap();
 
     let mut results = Vec::new();
     for item in doc.select(&item_sel).take(20) {
-        let link = match item.select(&title_sel).next() {
-            Some(el) => el,
-            None => continue,
+        let Some(link) = item.select(&title_sel).next() else {
+            continue;
         };
         let href = link.value().attr("href").unwrap_or_default();
-        let external_id = href.trim_start_matches('/').to_string();
+        let external_id = href.trim_start_matches(BASE_URL).trim_start_matches('/').to_string();
         let title = link.text().collect::<String>().trim().to_string();
         let cover_url = item
             .select(&img_sel)
@@ -40,25 +59,29 @@ pub async fn search(query: &str) -> Result<Vec<SourceSeries>> {
             external_id,
             source_id: "mangahook".to_string(),
             title,
-            author: "Unknown".to_string(),
+            author: "MangaHook".to_string(),
             cover_url,
             synopsis: String::new(),
             status: "ongoing".to_string(),
             media_type: MediaType::Manga,
             tags: vec![],
+            referer: Some(format!("{}/", BASE_URL)),
         });
     }
     Ok(results)
 }
 
 pub async fn get_chapters(external_id: &str) -> Result<Vec<SourceChapter>> {
-    let url = format!("{}/{}", BASE_URL, external_id.trim_start_matches('/'));
-    let html = client()?.get(&url).send().await?.text().await?;
+    let url = if external_id.starts_with("http") {
+        external_id.to_string()
+    } else {
+        format!("{}/{}", BASE_URL, external_id.trim_start_matches('/'))
+    };
+    let html = client()?.get(&url).send().await.map_err(format_err)?.text().await.map_err(format_err)?;
     let doc = Html::parse_document(&html);
+    let row_sel = Selector::parse(".chapter-list .row a, .row-content-chapter a").unwrap();
 
-    let row_sel = Selector::parse(".chapter-list .row a").unwrap();
     let mut chapters = Vec::new();
-
     for (idx, a) in doc.select(&row_sel).enumerate() {
         let href = a.value().attr("href").unwrap_or_default().to_string();
         let title = a.text().collect::<String>().trim().to_string();
@@ -80,10 +103,9 @@ pub async fn get_chapter_content(chapter_id: &str) -> Result<ChapterContent> {
     } else {
         format!("{}/{}", BASE_URL, chapter_id.trim_start_matches('/'))
     };
-    let html = client()?.get(&url).send().await?.text().await?;
+    let html = client()?.get(&url).send().await.map_err(format_err)?.text().await.map_err(format_err)?;
     let doc = Html::parse_document(&html);
-
-    let img_sel = Selector::parse(".vung-doc img").unwrap();
+    let img_sel = Selector::parse(".vung-doc img, .container-chapter-reader img").unwrap();
     let pages = doc
         .select(&img_sel)
         .filter_map(|img| {
@@ -98,5 +120,8 @@ pub async fn get_chapter_content(chapter_id: &str) -> Result<ChapterContent> {
         media_type: MediaType::Manga,
         pages,
         html_content: None,
+        referer: Some(format!("{}/", BASE_URL)),
+        next_chapter_id: None,
+        prev_chapter_id: None,
     })
 }

@@ -1,5 +1,6 @@
-use crate::models::{AchievementsData, LibraryData, ProgressData, SettingsData};
+use crate::models::{AchievementsData, DownloadItem, LibraryData, ProgressData, SettingsData};
 use anyhow::Result;
+use chrono::Local;
 use std::fs;
 use std::io::{Read, Write};
 use std::path::PathBuf;
@@ -76,14 +77,46 @@ pub fn save_settings(app: &AppHandle, data: &SettingsData) -> Result<()> {
     write_json(&dir.join("settings.json"), data)
 }
 
-pub fn export_backup_zip(app: &AppHandle, target_path: &str) -> Result<()> {
+pub fn load_downloads(app: &AppHandle) -> Result<Vec<DownloadItem>> {
     let dir = get_data_dir(app)?;
-    let file = fs::File::create(target_path)?;
+    Ok(read_json(&dir.join("downloads.json")))
+}
+
+pub fn save_downloads(app: &AppHandle, items: &[DownloadItem]) -> Result<()> {
+    let dir = get_data_dir(app)?;
+    write_json(&dir.join("downloads.json"), &items)
+}
+
+pub fn export_backup_zip(app: &AppHandle, target_path: Option<String>) -> Result<String> {
+    let dir = get_data_dir(app)?;
+    let out_path = if let Some(p) = target_path.filter(|s| !s.trim().is_empty()) {
+        PathBuf::from(p)
+    } else {
+        let base_dir = app
+            .path()
+            .download_dir()
+            .or_else(|_| app.path().document_dir())
+            .unwrap_or_else(|_| dir.clone());
+        let stamp = Local::now().format("%Y%m%d-%H%M%S");
+        base_dir.join(format!("readingspace-backup-{}.zip", stamp))
+    };
+
+    if let Some(parent) = out_path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+
+    let file = fs::File::create(&out_path)?;
     let mut zip = zip::ZipWriter::new(file);
     let options = zip::write::SimpleFileOptions::default()
         .compression_method(zip::CompressionMethod::Deflated);
 
-    for name in ["library.json", "progress.json", "achievements.json", "settings.json"] {
+    for name in [
+        "library.json",
+        "progress.json",
+        "achievements.json",
+        "settings.json",
+        "downloads.json",
+    ] {
         let p = dir.join(name);
         if p.exists() {
             zip.start_file(name, options)?;
@@ -94,21 +127,44 @@ pub fn export_backup_zip(app: &AppHandle, target_path: &str) -> Result<()> {
         }
     }
     zip.finish()?;
-    Ok(())
+    Ok(out_path.to_string_lossy().to_string())
 }
 
-pub fn import_backup_zip(app: &AppHandle, source_path: &str) -> Result<()> {
+pub fn import_backup_zip(app: &AppHandle, source_path: &str) -> Result<bool> {
     let dir = get_data_dir(app)?;
     let file = fs::File::open(source_path)?;
     let mut archive = zip::ZipArchive::new(file)?;
+    let mut restored = false;
 
     for i in 0..archive.len() {
         let mut entry = archive.by_index(i)?;
         let name = entry.name().to_string();
-        if ["library.json", "progress.json", "achievements.json", "settings.json"].contains(&name.as_str()) {
+        if [
+            "library.json",
+            "progress.json",
+            "achievements.json",
+            "settings.json",
+            "downloads.json",
+        ]
+        .contains(&name.as_str())
+        {
             let mut out = fs::File::create(dir.join(&name))?;
             std::io::copy(&mut entry, &mut out)?;
+            restored = true;
         }
     }
-    Ok(())
+    Ok(restored)
+}
+
+pub fn sanitize_segment(raw: &str) -> String {
+    raw.chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .take(96)
+        .collect()
 }
