@@ -21,6 +21,15 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
 
+      - name: Sync version from git tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $ver = "${{ github.ref_name }}".TrimStart('v')
+          (Get-Content desktop/src-tauri/tauri.conf.json) -replace '"version":\s*"[^"]+"', "`"version`": `"$ver`"" | Set-Content desktop/src-tauri/tauri.conf.json
+          (Get-Content desktop/src-tauri/Cargo.toml) -replace '^version\s*=\s*"[^"]+"', "version = `"$ver`"" | Set-Content desktop/src-tauri/Cargo.toml
+          Write-Host "Synced Windows version to $ver"
+
       - name: Install frontend dependencies
         working-directory: desktop
         run: npm ci
@@ -33,8 +42,8 @@ jobs:
           projectPath: desktop
           tagName: ${{ github.ref_name }}
           releaseName: "ReadingSpace ${{ github.ref_name }}"
-          releaseBody: "Local-first Manga & Light Novel Reader for Windows and Android."
-          releaseDraft: true
+          releaseBody: "See release notes below for details."
+          releaseDraft: false
           prerelease: false
 
   build-android:
@@ -52,14 +61,29 @@ jobs:
         with:
           gradle-version: "8.10.2"
 
+      - name: Sync Android version from git tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          VER="${GITHUB_REF_NAME#v}"
+          sed -i "s/versionName = \"[^\"]*\"/versionName = \"${VER}\"/" android/app/build.gradle.kts
+          echo "Synced Android versionName to ${VER}"
+
       - name: Build Android APK
         working-directory: android
         run: gradle assembleDebug
 
-      - name: Upload APK to Release
+      - name: Rename APK with version
+        run: |
+          VER="${GITHUB_REF_NAME#v}"
+          cp android/app/build/outputs/apk/debug/app-debug.apk "android/app/build/outputs/apk/debug/ReadingSpace_${VER}-android-debug.apk"
+
+      - name: Upload APK and Release Notes
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}
-          files: android/app/build/outputs/apk/debug/*.apk
+          name: "ReadingSpace ${{ github.ref_name }}"
+          body_path: RELEASE_NOTES.md
+          generate_release_notes: true
+          files: android/app/build/outputs/apk/debug/ReadingSpace_*-android-debug.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
