@@ -2,6 +2,7 @@ use crate::models::{ChapterContent, MediaType, SourceChapter, SourceSeries};
 use crate::proxy::BROWSER_UA;
 use anyhow::{anyhow, Result};
 use scraper::{Html, Selector};
+use std::error::Error as StdError;
 use std::time::Duration;
 
 const BASE_URL: &str = "https://www.natomanga.com";
@@ -13,12 +14,30 @@ fn client() -> Result<reqwest::Client> {
         .build()?)
 }
 
+fn error_chain(e: &dyn StdError) -> String {
+    let mut parts = vec![e.to_string()];
+    let mut cur = e.source();
+    while let Some(src) = cur {
+        parts.push(src.to_string());
+        cur = src.source();
+    }
+    parts.join(" | ")
+}
+
 fn format_err(e: reqwest::Error) -> anyhow::Error {
-    let msg = e.to_string();
-    if msg.to_lowercase().contains("certificate") || msg.to_lowercase().contains("invalid peer") {
-        anyhow!("MangaHook/Natomanga is blocked on this network (ISP SSL intercept). Use WeebCentral or MangaKatana.")
+    let full = error_chain(&e).to_lowercase();
+    if full.contains("certificate")
+        || full.contains("invalid peer")
+        || full.contains("notvalidforname")
+        || full.contains("unknownissuer")
+        || full.contains("tls")
+        || full.contains("handshake")
+    {
+        anyhow!("MangaHook/Natomanga is blocked on this network (ISP SSL/DNS intercept). Switch to WeebCentral or MangaKatana.")
+    } else if full.contains("timed out") || full.contains("timeout") {
+        anyhow!("MangaHook/Natomanga timed out on this network. Switch to WeebCentral or MangaKatana.")
     } else {
-        anyhow!("MangaHook error: {}", msg)
+        anyhow!("MangaHook network error: {}", error_chain(&e))
     }
 }
 
@@ -66,6 +85,8 @@ pub async fn search(query: &str, _page: u32) -> Result<Vec<SourceSeries>> {
             media_type: MediaType::Manga,
             tags: vec![],
             referer: Some(format!("{}/", BASE_URL)),
+            is_mtl: false,
+            comic_type: None,
         });
     }
     Ok(results)

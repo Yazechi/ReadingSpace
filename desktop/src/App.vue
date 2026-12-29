@@ -88,39 +88,47 @@ function switchTab(tab: TabId) {
   <div class="flex h-screen w-screen overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]">
     <SidebarRail :activeTab="activeTab" @update:activeTab="switchTab" />
 
-    <main class="flex-1 flex flex-col min-w-0 overflow-hidden">
-      <SeriesDetailView
-        v-if="selectedSeries || previewSeries"
-        :series="selectedSeries"
-        :source-series="previewSeries"
-        @back="clearDetail"
-        @open-chapter="openChapter"
-      />
-      <LibraryView
-        v-else-if="activeTab === 'library'"
-        @select-series="selectLibrarySeries"
-        @go-browse="switchTab('browse')"
-        @go-settings="switchTab('settings')"
-      />
-      <UpdatesView
-        v-else-if="activeTab === 'updates'"
-        @select-series="selectLibrarySeries"
-        @open-chapter="openChapter"
-      />
-      <BrowseView
-        v-else-if="activeTab === 'browse'"
-        @preview-series="previewBrowseSeries"
-      />
-      <DownloadsView
-        v-else-if="activeTab === 'downloads'"
-        @select-series="selectLibrarySeries"
-        @open-chapter="openChapter"
-      />
-      <StatsView
-        v-else-if="activeTab === 'stats'"
-        @select-series="selectLibrarySeries"
-      />
-      <SettingsSyncView v-else-if="activeTab === 'settings'" />
+    <main class="flex-1 flex flex-col min-w-0 overflow-hidden bg-[var(--bg-canvas)]">
+      <Transition name="view-swap" mode="out-in">
+        <SeriesDetailView
+          v-if="selectedSeries || previewSeries"
+          :key="selectedSeries ? `lib:${selectedSeries.id}` : `src:${previewSeries?.sourceId}:${previewSeries?.externalId}`"
+          :series="selectedSeries"
+          :source-series="previewSeries"
+          @back="clearDetail"
+          @open-chapter="openChapter"
+        />
+        <LibraryView
+          v-else-if="activeTab === 'library'"
+          key="tab:library"
+          @select-series="selectLibrarySeries"
+          @go-browse="switchTab('browse')"
+          @go-settings="switchTab('settings')"
+        />
+        <UpdatesView
+          v-else-if="activeTab === 'updates'"
+          key="tab:updates"
+          @select-series="selectLibrarySeries"
+          @open-chapter="openChapter"
+        />
+        <BrowseView
+          v-else-if="activeTab === 'browse'"
+          key="tab:browse"
+          @select-source-series="previewBrowseSeries"
+        />
+        <DownloadsView
+          v-else-if="activeTab === 'downloads'"
+          key="tab:downloads"
+          @select-series="selectLibrarySeries"
+          @open-chapter="openChapter"
+        />
+        <StatsView
+          v-else-if="activeTab === 'stats'"
+          key="tab:stats"
+          @select-series="selectLibrarySeries"
+        />
+        <SettingsSyncView v-else key="tab:settings" />
+      </Transition>
     </main>
 
     <ReaderView

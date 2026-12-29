@@ -128,7 +128,18 @@ data class SourceSeries(
     val synopsis: String = "",
     val status: String = "ongoing",
     val mediaType: String = "manga",
-    val tags: List<String> = emptyList()
+    val tags: List<String> = emptyList(),
+    val isMtl: Boolean = false,
+    val comicType: String? = null
+)
+
+@Serializable
+data class BrowseFilters(
+    val comicType: String = "",     // "" | "Manga" | "Manhwa" | "Manhua" | "OEL"
+    val status: String = "",        // "" | "ongoing" | "completed" | "hiatus" | "canceled"
+    val genre: String = "",         // "" | genre name
+    val sort: String = "popular",   // "popular" | "latest" | "newest" | "alphabet"
+    val excludeAiMtl: Boolean = false
 )
 
 @Serializable

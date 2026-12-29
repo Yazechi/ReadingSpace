@@ -123,6 +123,16 @@ export interface SourceSeries {
   mediaType: MediaType;
   tags: string[];
   referer?: string;
+  isMtl?: boolean;
+  comicType?: string;
+}
+
+export interface BrowseFilters {
+  comicType?: string;
+  status?: string;
+  genre?: string;
+  sort?: string;
+  excludeAiMtl?: boolean;
 }
 
 export interface SourceChapter {

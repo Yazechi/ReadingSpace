@@ -1,10 +1,11 @@
-use crate::models::{ChapterContent, MediaType, SourceChapter, SourceSeries};
+use crate::models::{BrowseFilters, ChapterContent, MediaType, SourceChapter, SourceSeries};
 use anyhow::{anyhow, Result};
 use serde_json::Value;
+use std::error::Error as StdError;
 use std::time::Duration;
 
 const BASE_URL: &str = "https://api.mangadex.org";
-const USER_AGENT: &str = "ReadingSpace/2.0 (local-first desktop reader)";
+const USER_AGENT: &str = "ReadingSpace/1.0 (local-first desktop reader)";
 
 fn client() -> Result<reqwest::Client> {
     Ok(reqwest::Client::builder()
@@ -13,12 +14,30 @@ fn client() -> Result<reqwest::Client> {
         .build()?)
 }
 
+fn error_chain(e: &dyn StdError) -> String {
+    let mut parts = vec![e.to_string()];
+    let mut cur = e.source();
+    while let Some(src) = cur {
+        parts.push(src.to_string());
+        cur = src.source();
+    }
+    parts.join(" | ")
+}
+
 fn format_err(e: reqwest::Error) -> anyhow::Error {
-    let msg = e.to_string();
-    if msg.to_lowercase().contains("certificate") || msg.to_lowercase().contains("invalid peer") {
-        anyhow!("MangaDex is blocked on this network (ISP SSL/DNS intercept). Try WeebCentral or MangaKatana instead.")
+    let full = error_chain(&e).to_lowercase();
+    if full.contains("certificate")
+        || full.contains("invalid peer")
+        || full.contains("notvalidforname")
+        || full.contains("unknownissuer")
+        || full.contains("tls")
+        || full.contains("handshake")
+    {
+        anyhow!("MangaDex is blocked on this network (ISP SSL/DNS intercept). Switch to WeebCentral or MangaKatana.")
+    } else if full.contains("timed out") || full.contains("timeout") {
+        anyhow!("MangaDex timed out on this network. Switch to WeebCentral or MangaKatana.")
     } else {
-        anyhow!("MangaDex error: {}", msg)
+        anyhow!("MangaDex network error: {}", error_chain(&e))
     }
 }
 
@@ -36,6 +55,13 @@ fn parse_item(item: &Value) -> SourceSeries {
         .to_string();
     let synopsis = attrs["description"]["en"].as_str().unwrap_or("").to_string();
     let status = attrs["status"].as_str().unwrap_or("ongoing").to_string();
+    let orig_lang = attrs["originalLanguage"].as_str().unwrap_or("");
+    let comic_type = match orig_lang {
+        "ko" => Some("Manhwa".to_string()),
+        "zh" | "zh-hk" => Some("Manhua".to_string()),
+        "ja" => Some("Manga".to_string()),
+        _ => None,
+    };
 
     let mut cover_file = String::new();
     let mut author = String::from("Unknown");
@@ -84,30 +110,59 @@ fn parse_item(item: &Value) -> SourceSeries {
         media_type: MediaType::Manga,
         tags,
         referer: Some("https://mangadex.org/".to_string()),
+        is_mtl: false,
+        comic_type,
     }
 }
 
-pub async fn get_popular(page: u32) -> Result<Vec<SourceSeries>> {
+fn append_filters(url: &mut String, filters: &BrowseFilters) {
+    if let Some(ref ct) = filters.comic_type.as_ref().filter(|s| !s.is_empty()) {
+        match ct.to_lowercase().as_str() {
+            "manga" => url.push_str("&originalLanguage[]=ja"),
+            "manhwa" => url.push_str("&originalLanguage[]=ko"),
+            "manhua" => url.push_str("&originalLanguage[]=zh&originalLanguage[]=zh-hk"),
+            _ => {}
+        }
+    }
+    if let Some(ref st) = filters.status.as_ref().filter(|s| !s.is_empty()) {
+        let lower = st.to_lowercase();
+        let mapped = match lower.as_str() {
+            "complete" | "completed" => "completed",
+            "canceled" | "cancelled" => "cancelled",
+            other => other,
+        };
+        url.push_str("&status[]=");
+        url.push_str(mapped);
+    }
+}
+
+pub async fn get_popular(page: u32, filters: Option<&BrowseFilters>) -> Result<Vec<SourceSeries>> {
+    let default_f = BrowseFilters::default();
+    let f = filters.unwrap_or(&default_f);
     let offset = (page.saturating_sub(1)) * 20;
-    let url = format!(
+    let mut url = format!(
         "{}/manga?limit=20&offset={}&availableTranslatedLanguage[]=en&order[followedCount]=desc&includes[]=cover_art&includes[]=author",
         BASE_URL, offset
     );
+    append_filters(&mut url, f);
     let resp: Value = client()?.get(&url).send().await.map_err(format_err)?.json().await.map_err(format_err)?;
     Ok(resp["data"].as_array().map(|a| a.iter().map(parse_item).collect()).unwrap_or_default())
 }
 
-pub async fn search(query: &str, page: u32) -> Result<Vec<SourceSeries>> {
+pub async fn search(query: &str, page: u32, filters: Option<&BrowseFilters>) -> Result<Vec<SourceSeries>> {
+    let default_f = BrowseFilters::default();
+    let f = filters.unwrap_or(&default_f);
     if query.trim().is_empty() {
-        return get_popular(page).await;
+        return get_popular(page, Some(f)).await;
     }
     let offset = (page.saturating_sub(1)) * 20;
-    let url = format!(
+    let mut url = format!(
         "{}/manga?title={}&limit=20&offset={}&order[followedCount]=desc&includes[]=cover_art&includes[]=author",
         BASE_URL,
         urlencoding_simple(query),
         offset
     );
+    append_filters(&mut url, f);
     let resp: Value = client()?.get(&url).send().await.map_err(format_err)?.json().await.map_err(format_err)?;
     Ok(resp["data"].as_array().map(|a| a.iter().map(parse_item).collect()).unwrap_or_default())
 }
@@ -133,7 +188,7 @@ pub async fn get_chapters(manga_id: &str) -> Result<Vec<SourceChapter>> {
             let pages_count = attrs["pages"].as_u64().unwrap_or(0);
             let external_url = attrs["externalUrl"].as_str().map(String::from);
             if pages_count == 0 && external_url.is_some() {
-                continue; // skip external-only licensed chapters with 0 hosted pages
+                continue;
             }
             let number = attrs["chapter"].as_str().unwrap_or("0").to_string();
             let title = attrs["title"].as_str().unwrap_or("").to_string();

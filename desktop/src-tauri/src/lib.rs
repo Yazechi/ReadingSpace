@@ -7,8 +7,8 @@ mod storage;
 mod sync;
 
 use models::{
-    AchievementsData, ChapterContent, DownloadItem, LibraryData, ProgressData, Series,
-    SettingsData, SourceChapter, SourceInfo, SourceSeries, SyncResult,
+    AchievementsData, BrowseFilters, ChapterContent, DownloadItem, LibraryData, ProgressData,
+    Series, SettingsData, SourceChapter, SourceInfo, SourceSeries, SyncResult,
 };
 use tauri::AppHandle;
 
@@ -93,8 +93,12 @@ async fn check_source_health(source_id: String) -> SourceInfo {
 }
 
 #[tauri::command]
-async fn get_popular_source(source_id: String, page: Option<u32>) -> Result<Vec<SourceSeries>, String> {
-    sources::get_popular(&source_id, page.unwrap_or(1))
+async fn get_popular_source(
+    source_id: String,
+    page: Option<u32>,
+    filters: Option<BrowseFilters>,
+) -> Result<Vec<SourceSeries>, String> {
+    sources::get_popular(&source_id, page.unwrap_or(1), filters.as_ref())
         .await
         .map_err(|e| e.to_string())
 }
@@ -104,8 +108,9 @@ async fn search_source(
     source_id: String,
     query: String,
     page: Option<u32>,
+    filters: Option<BrowseFilters>,
 ) -> Result<Vec<SourceSeries>, String> {
-    sources::search_source(&source_id, &query, page.unwrap_or(1))
+    sources::search_source(&source_id, &query, page.unwrap_or(1), filters.as_ref())
         .await
         .map_err(|e| e.to_string())
 }

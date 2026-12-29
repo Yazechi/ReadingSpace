@@ -3,8 +3,9 @@ import {
   ArrowUpDown,
   Check,
   CheckSquare,
+  Compass,
   FolderInput,
-  Heart,
+  Play,
   Plus,
   Search,
   Trash2,
@@ -12,12 +13,17 @@ import {
   X,
 } from "lucide-vue-next";
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { useCoverTilt, useMagnetic } from "../composables/useMotion";
 import { useAppStore } from "../stores/app";
 import type { Series } from "../types";
 import CheckboxCheck from "./ui/CheckboxCheck.vue";
+import CollectionStackCard from "./ui/CollectionStackCard.vue";
 import HoldToConfirmButton from "./ui/HoldToConfirmButton.vue";
+import LiquidHeartButton from "./ui/LiquidHeartButton.vue";
+import OriginMenu from "./ui/OriginMenu.vue";
 import ProxiedImage from "./ui/ProxiedImage.vue";
 import TapPillGlide from "./ui/TapPillGlide.vue";
+import ToggleSquash from "./ui/ToggleSquash.vue";
 
 const emit = defineEmits<{
   (e: "select-series", series: Series): void;
@@ -26,8 +32,11 @@ const emit = defineEmits<{
 }>();
 
 const store = useAppStore();
+const tilt = useCoverTilt(5.5);
+const magnetic = useMagnetic(4);
 
 const mediaFilter = ref<"all" | "manga" | "novel">("all");
+const unreadOnly = ref(false);
 const activeCollection = ref<string>("All");
 const searchOpen = ref(false);
 const searchQuery = ref("");
@@ -35,7 +44,6 @@ const searchInputRef = ref<HTMLInputElement | null>(null);
 
 const sortBy = ref<"recent" | "title" | "added" | "unread">("recent");
 const sortMenuOpen = ref(false);
-const sortWrapRef = ref<HTMLElement | null>(null);
 
 const bulkMode = ref(false);
 const selectedIds = ref<Set<string>>(new Set());
@@ -43,6 +51,7 @@ const bulkColOpen = ref(false);
 
 const addingCollection = ref(false);
 const newCollectionName = ref("");
+const collectionShake = ref(false);
 const newColInputRef = ref<HTMLInputElement | null>(null);
 
 const mediaOptions = computed(() => {
@@ -52,7 +61,7 @@ const mediaOptions = computed(() => {
   return [
     { value: "all", label: "All", count: all },
     { value: "manga", label: "Manga", count: manga },
-    { value: "novel", label: "Light Novels", count: novel },
+    { value: "novel", label: "Novels", count: novel },
   ];
 });
 
@@ -66,6 +75,7 @@ const sortLabels: Record<typeof sortBy.value, string> = {
 const filteredSeries = computed(() => {
   const list = store.library.series.filter((s) => {
     if (mediaFilter.value !== "all" && s.mediaType !== mediaFilter.value) return false;
+    if (unreadOnly.value && (s.unreadCount || 0) === 0) return false;
     if (activeCollection.value !== "All" && !s.collections.includes(activeCollection.value)) {
       return false;
     }
@@ -107,7 +117,7 @@ const continueReading = computed(() => {
         if (series.mediaType === "novel") {
           label = `Ch. ${latest.chapterNumber} / ${Math.round(latest.scrollPercent || percent)}%`;
         } else if (latest.totalPages > 1) {
-          label = `Ch. ${latest.chapterNumber} / p.${latest.currentPage + 1} of ${latest.totalPages}`;
+          label = `Ch. ${latest.chapterNumber} / p. ${latest.currentPage + 1} of ${latest.totalPages}`;
         } else {
           label = `Ch. ${latest.chapterNumber}`;
         }
@@ -115,6 +125,18 @@ const continueReading = computed(() => {
       return { series, latest, percent, label };
     });
 });
+
+const collectionStacks = computed(() => {
+  return store.library.collections.map((name) => ({
+    name,
+    items: store.library.series.filter((s) => s.collections.includes(name)),
+  }));
+});
+
+function formatMetaLine(series: Series): string {
+  const kind = series.sourceId === "local" ? "Local" : series.mediaType === "novel" ? "Novel" : "Manga";
+  return `${series.author} / ${kind}`;
+}
 
 function openSearch() {
   searchOpen.value = true;
@@ -187,17 +209,18 @@ function startNewCollection() {
 }
 
 async function submitNewCollection() {
-  const ok = await store.createCollection(newCollectionName.value);
+  const trimmed = newCollectionName.value.trim();
+  if (!trimmed) {
+    collectionShake.value = true;
+    setTimeout(() => (collectionShake.value = false), 320);
+    return;
+  }
+  const ok = await store.createCollection(trimmed);
   if (ok) {
-    activeCollection.value = newCollectionName.value.trim();
+    activeCollection.value = trimmed;
     newCollectionName.value = "";
     addingCollection.value = false;
   }
-}
-
-function formatBadgeLabel(series: Series): string {
-  if (series.sourceId === "local") return "LOCAL";
-  return series.mediaType === "novel" ? "NOVEL" : "MANGA";
 }
 
 function handleKeydown(e: KeyboardEvent) {
@@ -211,40 +234,31 @@ function handleKeydown(e: KeyboardEvent) {
   }
 }
 
-function handleOutsideClick(e: MouseEvent) {
-  if (sortMenuOpen.value && sortWrapRef.value && !sortWrapRef.value.contains(e.target as Node)) {
-    sortMenuOpen.value = false;
-  }
-}
-
-onMounted(() => {
-  window.addEventListener("keydown", handleKeydown);
-  document.addEventListener("mousedown", handleOutsideClick);
-});
-
-onBeforeUnmount(() => {
-  window.removeEventListener("keydown", handleKeydown);
-  document.removeEventListener("mousedown", handleOutsideClick);
-});
+onMounted(() => window.addEventListener("keydown", handleKeydown));
+onBeforeUnmount(() => window.removeEventListener("keydown", handleKeydown));
 </script>
 
 <template>
-  <div class="relative flex-1 flex flex-col min-h-0 overflow-hidden">
-    <!-- Top Control Bar -->
-    <header class="shrink-0 h-14 px-6 border-b border-[var(--border-hairline)] flex items-center justify-between gap-4 bg-[var(--bg-canvas)]">
-      <div class="flex items-center gap-3 min-w-0">
-        <TapPillGlide
-          :model-value="mediaFilter"
-          :options="mediaOptions"
-          @update:model-value="(v) => (mediaFilter = v as 'all' | 'manga' | 'novel')"
-        />
+  <div class="relative flex-1 flex flex-col min-h-0 overflow-hidden bg-[var(--bg-canvas)]">
+    <!-- Editorial Header -->
+    <header class="shrink-0 pt-6 pb-4 px-7 flex items-end justify-between gap-4">
+      <div class="flex items-baseline gap-3 min-w-0">
+        <h1 class="text-[22px] font-semibold tracking-[-0.025em] leading-[1.2] text-[var(--text-primary)]">
+          Library
+        </h1>
+        <span
+          :key="filteredSeries.length"
+          class="number-pop font-mono text-[11.5px] text-[var(--text-muted)]"
+        >
+          {{ filteredSeries.length }} {{ filteredSeries.length === 1 ? 'title' : 'titles' }}
+        </span>
       </div>
 
       <div class="flex items-center gap-2 shrink-0">
-        <!-- Expanding Search -->
+        <!-- Search Expand -->
         <div
-          class="relative flex items-center transition-[width] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]"
-          :class="searchOpen || searchQuery ? 'w-64' : 'w-9'"
+          class="relative flex items-center transition-[width] duration-220 ease-[cubic-bezier(0.22,1,0.36,1)]"
+          :class="searchOpen || searchQuery ? 'w-60' : 'w-9'"
         >
           <button
             v-if="!searchOpen && !searchQuery"
@@ -261,7 +275,7 @@ onBeforeUnmount(() => {
               ref="searchInputRef"
               v-model="searchQuery"
               type="text"
-              placeholder="Filter library (Ctrl+K)"
+              placeholder="Filter titles or authors..."
               @blur="closeSearchIfEmpty"
               class="w-full h-8.5 pl-8 pr-8 rounded-lg text-xs bg-[var(--bg-surface)] border border-[var(--border-strong)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-primary)] transition-colors"
             />
@@ -270,7 +284,7 @@ onBeforeUnmount(() => {
                 v-if="searchQuery"
                 type="button"
                 @mousedown.prevent="clearSearch"
-                class="absolute right-2 p-0.5 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                class="absolute right-2 p-0.5 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                 aria-label="Clear filter"
               >
                 <X class="w-3.5 h-3.5" />
@@ -279,22 +293,20 @@ onBeforeUnmount(() => {
           </template>
         </div>
 
-        <!-- Sort Dropdown -->
-        <div ref="sortWrapRef" class="relative">
-          <button
-            type="button"
-            @click="sortMenuOpen = !sortMenuOpen"
-            class="h-8.5 px-2.5 inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)] btn-momentum"
-          >
-            <ArrowUpDown class="w-3.5 h-3.5 text-[var(--text-muted)]" />
-            <span class="hidden sm:inline">{{ sortLabels[sortBy] }}</span>
-          </button>
+        <!-- Origin-Aware Sort Menu -->
+        <OriginMenu :open="sortMenuOpen" origin="top-right" width-class="w-44" @close="sortMenuOpen = false">
+          <template #trigger>
+            <button
+              type="button"
+              @click="sortMenuOpen = !sortMenuOpen"
+              class="h-8.5 px-3 inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)] btn-momentum"
+            >
+              <ArrowUpDown class="w-3.5 h-3.5 text-[var(--text-muted)]" />
+              <span class="hidden sm:inline">{{ sortLabels[sortBy] }}</span>
+            </button>
+          </template>
 
-          <div
-            v-if="sortMenuOpen"
-            class="absolute right-0 top-full mt-1.5 w-44 p-1 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-strong)] z-40 dropdown-morph"
-            :style="{ boxShadow: 'var(--shadow-popover)' }"
-          >
+          <div class="p-1.5 space-y-0.5">
             <button
               v-for="(label, key) in sortLabels"
               :key="key"
@@ -311,19 +323,18 @@ onBeforeUnmount(() => {
               <Check v-if="sortBy === key" class="w-3.5 h-3.5 text-[var(--accent-primary)]" />
             </button>
           </div>
-        </div>
+        </OriginMenu>
 
-        <!-- Bulk Select Toggle -->
+        <!-- Select Mode -->
         <button
           type="button"
           @click="toggleBulkMode"
           :class="
             bulkMode
-              ? 'border-[var(--accent-primary)]/50 bg-[var(--accent-primary)]/10 text-[var(--accent-primary)]'
+              ? 'border-[var(--accent-primary)]/50 bg-[var(--accent-primary)]/12 text-[var(--accent-primary)]'
               : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)]'
           "
-          class="h-8.5 px-2.5 inline-flex items-center gap-1.5 rounded-lg border text-xs font-medium btn-momentum"
-          title="Multi-select series"
+          class="h-8.5 px-3 inline-flex items-center gap-1.5 rounded-lg border text-xs font-medium btn-momentum"
         >
           <CheckSquare class="w-3.5 h-3.5" />
           <span class="hidden md:inline">{{ bulkMode ? 'Done' : 'Select' }}</span>
@@ -331,297 +342,365 @@ onBeforeUnmount(() => {
       </div>
     </header>
 
-    <!-- Scrollable Library Body -->
-    <div class="flex-1 overflow-y-auto px-6 py-5 space-y-6 pb-24">
-      <!-- Continue Reading Shelf (real progress computed from store.progress.items) -->
-      <section v-if="continueReading.length > 0 && !searchQuery.trim()" class="space-y-3">
-        <div class="flex items-center justify-between">
-          <h2 class="text-[13px] font-semibold text-[var(--text-primary)]">Continue Reading</h2>
+    <!-- Filter Rail -->
+    <div class="shrink-0 px-7 pb-4 border-b border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-3">
+      <TapPillGlide
+        :model-value="mediaFilter"
+        :options="mediaOptions"
+        @update:model-value="(v) => (mediaFilter = v as 'all' | 'manga' | 'novel')"
+      />
+
+      <div class="flex items-center gap-3">
+        <label class="flex items-center gap-2 text-xs text-[var(--text-secondary)] cursor-pointer select-none">
+          <span>Unread only</span>
+          <ToggleSquash v-model="unreadOnly" />
+        </label>
+      </div>
+    </div>
+
+    <!-- Scrollable Studio Body -->
+    <div class="flex-1 overflow-y-auto px-7 py-6 space-y-8 pb-28">
+      <!-- Asymmetric Continue Reading Stage -->
+      <section v-if="continueReading.length > 0 && !searchQuery.trim()" class="space-y-4">
+        <div class="flex items-baseline justify-between">
+          <h2 class="text-[13.5px] font-semibold tracking-[-0.01em] text-[var(--text-primary)]">
+            Continue Reading
+          </h2>
           <span class="font-mono text-[11px] text-[var(--text-muted)]">
             {{ continueReading.length }} recent
           </span>
         </div>
 
-        <div class="flex gap-3.5 overflow-x-auto pb-2 no-scrollbar">
-          <button
-            v-for="entry in continueReading"
-            :key="entry.series.id"
-            type="button"
-            @click="emit('select-series', entry.series)"
-            class="group flex items-center gap-3 w-[280px] shrink-0 p-2 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)] hover:border-[var(--border-strong)] text-left btn-momentum focus:outline-none"
+        <div class="flex flex-col lg:flex-row gap-5 items-stretch">
+          <!-- Featured #1 Spotlight -->
+          <div
+            class="group flex items-center gap-4 p-4 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] lg:w-[400px] shrink-0"
           >
-            <div class="w-12 h-[72px] rounded-md overflow-hidden shrink-0 border border-[var(--border-hairline)]">
+            <button
+              type="button"
+              class="book-cover w-[72px] aspect-[2/3] shrink-0 focus:outline-none"
+              @mousemove="tilt.onMouseMove"
+              @mouseleave="tilt.onMouseLeave"
+              @click="emit('select-series', continueReading[0].series)"
+            >
               <ProxiedImage
-                :src="entry.series.coverUrl"
-                :referer="entry.series.referer"
-                :alt="entry.series.title"
+                :src="continueReading[0].series.coverUrl"
+                :referer="continueReading[0].series.referer"
+                :alt="continueReading[0].series.title"
               />
-            </div>
-            <div class="flex-1 min-w-0 space-y-1.5">
-              <p class="text-[12.5px] font-semibold text-[var(--text-primary)] truncate group-hover:text-[var(--accent-primary)] transition-colors">
-                {{ entry.series.title }}
-              </p>
-              <p class="font-mono text-[11px] text-[var(--text-muted)] truncate">
-                {{ entry.label }}
-              </p>
-              <div class="flex items-center gap-2">
-                <div class="flex-1 h-1 rounded-full bg-[var(--bg-elevated)] overflow-hidden">
+              <span class="book-cover-glare" />
+            </button>
+
+            <div class="flex-1 min-w-0 space-y-2.5">
+              <div>
+                <p class="text-[14.5px] font-semibold leading-snug text-[var(--text-primary)] line-clamp-2">
+                  {{ continueReading[0].series.title }}
+                </p>
+                <p class="mt-0.5 font-mono text-[11px] text-[var(--text-muted)] truncate">
+                  {{ continueReading[0].label }}
+                </p>
+              </div>
+
+              <div class="flex items-center gap-2.5">
+                <div class="flex-1 h-[3px] rounded-full bg-[var(--bg-elevated)] overflow-hidden">
                   <div
                     class="h-full rounded-full transition-[width] duration-300"
+                    :class="continueReading[0].series.mediaType === 'novel' ? 'bg-[var(--accent-novel)]' : 'bg-[var(--accent-primary)]'"
+                    :style="{ width: `${continueReading[0].percent}%` }"
+                  />
+                </div>
+                <span class="font-mono text-[10.5px] text-[var(--text-secondary)]">
+                  {{ continueReading[0].percent }}%
+                </span>
+              </div>
+
+              <button
+                type="button"
+                @mousemove="magnetic.onMouseMove"
+                @mouseleave="magnetic.onMouseLeave"
+                @click="emit('select-series', continueReading[0].series)"
+                class="magnetic-cta inline-flex items-center gap-1.5 h-8 px-3.5 rounded-lg text-xs font-semibold bg-[var(--cta-bg)] text-[var(--cta-fg)] hover:bg-[var(--cta-hover)]"
+              >
+                <Play class="w-3 h-3 fill-current" />
+                <span>Resume</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Items #2-#8 Frameless Cover Shelf -->
+          <div v-if="continueReading.length > 1" class="flex-1 flex gap-4 overflow-x-auto pb-1 no-scrollbar items-start">
+            <button
+              v-for="entry in continueReading.slice(1)"
+              :key="entry.series.id"
+              type="button"
+              @click="emit('select-series', entry.series)"
+              class="group w-[92px] shrink-0 text-left focus:outline-none"
+            >
+              <div
+                class="book-cover w-full aspect-[2/3]"
+                @mousemove="tilt.onMouseMove"
+                @mouseleave="tilt.onMouseLeave"
+              >
+                <ProxiedImage
+                  :src="entry.series.coverUrl"
+                  :referer="entry.series.referer"
+                  :alt="entry.series.title"
+                />
+                <div class="absolute bottom-0 inset-x-0 h-[2.5px] bg-black/45">
+                  <div
+                    class="h-full"
                     :class="entry.series.mediaType === 'novel' ? 'bg-[var(--accent-novel)]' : 'bg-[var(--accent-primary)]'"
                     :style="{ width: `${entry.percent}%` }"
                   />
                 </div>
-                <span class="font-mono text-[10px] text-[var(--text-secondary)] w-7 text-right tabular-nums">
-                  {{ entry.percent }}%
-                </span>
+                <span class="book-cover-glare" />
               </div>
-            </div>
-          </button>
+              <p class="mt-2 text-[11.5px] font-medium text-[var(--text-primary)] truncate group-hover:text-[var(--accent-primary)] transition-colors">
+                {{ entry.series.title }}
+              </p>
+              <p class="font-mono text-[10px] text-[var(--text-muted)] truncate">
+                {{ entry.latest ? `Ch. ${entry.latest.chapterNumber}` : 'Ready' }}
+              </p>
+            </button>
+          </div>
         </div>
       </section>
 
-      <!-- Collections Tabs -->
-      <div class="flex items-center justify-between gap-4 border-b border-[var(--border-hairline)]">
-        <div class="flex items-center gap-1 overflow-x-auto no-scrollbar">
-          <button
-            v-for="col in ['All', ...store.library.collections]"
-            :key="col"
-            type="button"
-            @click="activeCollection = col"
-            class="relative px-3 py-2.5 text-xs font-medium whitespace-nowrap transition-colors"
-            :class="
-              activeCollection === col
-                ? 'text-[var(--text-primary)]'
-                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-            "
-          >
-            {{ col }}
-            <span
-              v-if="activeCollection === col"
-              class="absolute bottom-0 inset-x-2 h-[2px] rounded-t bg-[var(--accent-primary)]"
-            />
-          </button>
+      <!-- Collections (Fanned Card Stack Hover) -->
+      <section v-if="store.library.series.length > 0" class="space-y-3">
+        <div class="flex items-center justify-between gap-4">
+          <div class="flex items-center gap-4 overflow-x-auto no-scrollbar">
+            <button
+              type="button"
+              @click="activeCollection = 'All'"
+              class="text-[12.5px] font-medium pb-1 border-b-2 transition-colors whitespace-nowrap"
+              :class="
+                activeCollection === 'All'
+                  ? 'text-[var(--text-primary)] border-[var(--accent-primary)]'
+                  : 'text-[var(--text-muted)] border-transparent hover:text-[var(--text-primary)]'
+              "
+            >
+              All Shelves
+            </button>
+            <button
+              v-for="col in store.library.collections"
+              :key="col"
+              type="button"
+              @click="activeCollection = col"
+              class="text-[12.5px] font-medium pb-1 border-b-2 transition-colors whitespace-nowrap"
+              :class="
+                activeCollection === col
+                  ? 'text-[var(--text-primary)] border-[var(--accent-primary)]'
+                  : 'text-[var(--text-muted)] border-transparent hover:text-[var(--text-primary)]'
+              "
+            >
+              {{ col }}
+            </button>
+          </div>
 
           <form
             v-if="addingCollection"
+            :class="{ 'error-shake': collectionShake }"
             @submit.prevent="submitNewCollection"
-            class="flex items-center gap-1 ml-1 py-1"
+            class="flex items-center gap-1.5 shrink-0"
           >
             <input
               ref="newColInputRef"
               v-model="newCollectionName"
               type="text"
-              placeholder="Collection name"
-              @keydown.esc="addingCollection = false"
-              class="h-7 w-36 px-2 rounded-md text-xs bg-[var(--bg-surface)] border border-[var(--accent-primary)] text-[var(--text-primary)] focus:outline-none"
+              placeholder="Shelf name"
+              class="w-36 h-7 px-2.5 rounded-md text-xs bg-[var(--bg-surface)] border border-[var(--border-strong)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-primary)]"
             />
-            <button
-              type="submit"
-              class="h-7 px-2 rounded-md text-xs font-medium bg-[var(--accent-primary)] text-white btn-momentum"
-            >
+            <button type="submit" class="h-7 px-2.5 rounded-md bg-[var(--cta-bg)] text-[var(--cta-fg)] text-xs font-medium">
               Add
             </button>
-            <button
-              type="button"
-              @click="addingCollection = false; newCollectionName = ''"
-              class="h-7 w-7 inline-flex items-center justify-center rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-            >
+            <button type="button" @click="addingCollection = false" class="p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)]">
               <X class="w-3.5 h-3.5" />
             </button>
           </form>
-
           <button
             v-else
             type="button"
             @click="startNewCollection"
-            class="ml-1 px-2.5 py-1.5 inline-flex items-center gap-1 rounded-md text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/60 transition-colors"
+            class="inline-flex items-center gap-1 text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] shrink-0 btn-momentum"
           >
-            <Plus class="w-3 h-3" />
-            <span>New</span>
+            <Plus class="w-3.5 h-3.5" />
+            <span>New Shelf</span>
           </button>
         </div>
 
-        <button
-          v-if="bulkMode && filteredSeries.length > 0"
-          type="button"
-          @click="selectAllFiltered"
-          class="text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] whitespace-nowrap pb-1"
-        >
-          {{ selectedIds.size === filteredSeries.length ? 'Clear all' : 'Select all' }}
-        </button>
-      </div>
+        <div v-if="activeCollection === 'All' && !searchQuery.trim()" class="flex gap-3 overflow-x-auto pb-1 no-scrollbar">
+          <CollectionStackCard
+            v-for="stack in collectionStacks"
+            :key="stack.name"
+            :name="stack.name"
+            :items="stack.items"
+            :active="activeCollection === stack.name"
+            @select="activeCollection = stack.name"
+          />
+        </div>
+      </section>
 
       <!-- Empty State -->
       <div
         v-if="filteredSeries.length === 0"
-        class="py-24 flex flex-col items-center justify-center text-center max-w-md mx-auto space-y-4"
+        class="py-24 flex flex-col items-center justify-center text-center space-y-4"
       >
-        <div class="w-12 h-12 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] flex items-center justify-center text-[var(--text-muted)]">
-          <svg viewBox="0 0 24 24" fill="none" class="w-5 h-5" aria-hidden="true">
-            <path d="M4 6.5A1.5 1.5 0 0 1 5.5 5H10a2 2 0 0 1 2 2v12a2 2 0 0 0-2-2H5.5A1.5 1.5 0 0 1 4 15.5v-9Z" stroke="currentColor" stroke-width="1.6"/>
-            <path d="M20 6.5A1.5 1.5 0 0 0 18.5 5H14a2 2 0 0 0-2 2v12a2 2 0 0 1 2-2h4.5a1.5 1.5 0 0 0 1.5-1.5v-9Z" stroke="currentColor" stroke-width="1.6"/>
-          </svg>
+        <div class="w-12 h-12 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] flex items-center justify-center text-[var(--text-muted)]">
+          <Compass class="w-5 h-5" />
         </div>
-        <div class="space-y-1">
-          <h3 class="text-sm font-semibold text-[var(--text-primary)]">
-            {{ searchQuery.trim() ? 'No matching series' : 'Your library is empty' }}
-          </h3>
-          <p class="text-xs text-[var(--text-secondary)] leading-relaxed">
+        <div class="space-y-1 max-w-sm">
+          <p class="text-[15px] font-semibold text-[var(--text-primary)]">
+            {{ store.library.series.length === 0 ? 'Your shelf is empty' : 'No matching titles' }}
+          </p>
+          <p class="text-xs text-[var(--text-muted)]">
             {{
-              searchQuery.trim()
-                ? 'Try clearing the search query or switching collections.'
-                : 'Add manga or light novels from Browse, or import local CBZ and EPUB files directly.'
+              store.library.series.length === 0
+                ? 'Browse online manga and light novel catalogs or import your own CBZ and EPUB files.'
+                : 'Try adjusting your search query, shelf, or unread filter.'
             }}
           </p>
         </div>
         <div class="flex items-center gap-2.5 pt-1">
           <button
-            v-if="searchQuery.trim()"
             type="button"
-            @click="clearSearch"
-            class="h-9 px-4 rounded-lg text-xs font-medium bg-[var(--bg-elevated)] border border-[var(--border-strong)] text-[var(--text-primary)] btn-momentum"
+            @mousemove="magnetic.onMouseMove"
+            @mouseleave="magnetic.onMouseLeave"
+            @click="emit('go-browse')"
+            class="magnetic-cta h-9 px-4 rounded-lg text-xs font-semibold bg-[var(--cta-bg)] text-[var(--cta-fg)] hover:bg-[var(--cta-hover)]"
           >
-            Clear Filter
+            Browse Sources
           </button>
-          <template v-else>
-            <button
-              type="button"
-              @click="emit('go-browse')"
-              class="h-9 px-4 rounded-lg text-xs font-medium bg-[var(--accent-primary)] hover:bg-[var(--accent-primary-hover)] text-white btn-momentum"
-            >
-              Browse Sources
-            </button>
-            <button
-              type="button"
-              @click="emit('go-settings')"
-              class="h-9 px-4 inline-flex items-center gap-1.5 rounded-lg text-xs font-medium bg-[var(--bg-surface)] border border-[var(--border-hairline)] hover:border-[var(--border-strong)] text-[var(--text-primary)] btn-momentum"
-            >
-              <Upload class="w-3.5 h-3.5 text-[var(--text-secondary)]" />
-              Import Local File
-            </button>
-          </template>
+          <button
+            type="button"
+            @click="emit('go-settings')"
+            class="h-9 px-4 inline-flex items-center gap-1.5 rounded-lg text-xs font-medium bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-[var(--text-primary)] hover:border-[var(--border-strong)] btn-momentum"
+          >
+            <Upload class="w-3.5 h-3.5" />
+            <span>Import Local File</span>
+          </button>
         </div>
       </div>
 
-      <!-- 2:3 Cover Grid -->
+      <!-- Dense Physical 2:3 Cover Grid -->
       <div
         v-else
-        class="grid gap-x-4 gap-y-6"
-        style="grid-template-columns: repeat(auto-fill, minmax(156px, 1fr));"
+        class="grid gap-x-5 gap-y-7"
+        style="grid-template-columns: repeat(auto-fill, minmax(158px, 1fr))"
       >
         <div
-          v-for="item in filteredSeries"
+          v-for="(item, idx) in filteredSeries"
           :key="item.id"
-          role="button"
-          tabindex="0"
+          class="group stagger-reveal text-left focus:outline-none cursor-pointer"
+          :style="{ animationDelay: `${Math.min(idx * 16, 180)}ms` }"
           @click="handleCardClick(item)"
-          @keydown.enter="handleCardClick(item)"
-          class="group text-left focus:outline-none cursor-pointer"
         >
           <div
-            class="relative aspect-[2/3] rounded-lg overflow-hidden bg-[var(--bg-surface)] border transition-colors duration-150"
-            :class="[
+            class="book-cover w-full aspect-[2/3]"
+            :class="
               bulkMode && selectedIds.has(item.id)
-                ? 'border-[var(--accent-primary)] ring-2 ring-[var(--accent-primary)]/30'
-                : 'border-[var(--border-hairline)] group-hover:border-[var(--border-strong)] tilt-card',
-            ]"
+                ? 'ring-2 ring-[var(--accent-primary)] ring-offset-2 ring-offset-[var(--bg-canvas)]'
+                : ''
+            "
+            @mousemove="!bulkMode && tilt.onMouseMove($event)"
+            @mouseleave="tilt.onMouseLeave"
           >
             <ProxiedImage
               :src="item.coverUrl"
               :referer="item.referer"
               :alt="item.title"
+              img-class="transition-transform duration-300 group-hover:scale-[1.03]"
             />
 
-            <!-- Subtle bottom vignette for legibility when progress bar is visible -->
-            <div
-              v-if="store.getSeriesProgressPercent(item.id) > 0"
-              aria-hidden="true"
-              class="absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-black/70 to-transparent pointer-events-none"
-            />
-
-            <!-- Top-left unread badge OR bulk checkbox -->
-            <div class="absolute top-2 left-2 flex items-center gap-1.5 z-10">
-              <CheckboxCheck
-                v-if="bulkMode"
-                :checked="selectedIds.has(item.id)"
-                :label="`Select ${item.title}`"
-                @toggle="toggleSelect(item.id)"
-              />
-              <span
-                v-else-if="item.unreadCount > 0"
-                class="px-1.5 py-0.5 rounded bg-[var(--accent-primary)] text-white font-mono text-[10px] font-semibold leading-none tabular-nums shadow-sm"
-              >
-                {{ item.unreadCount }}
-              </span>
-              <span
-                v-if="!bulkMode && item.favorite"
-                class="inline-flex h-5 w-5 items-center justify-center rounded bg-black/65 backdrop-blur-sm"
-                title="Favorite"
-              >
-                <Heart class="w-3 h-3 text-[var(--accent-primary)] fill-[var(--accent-primary)]" />
-              </span>
-            </div>
-
-            <!-- Top-right format tag -->
+            <!-- Unread Badge (ONLY visible if unread > 0) -->
             <span
-              class="absolute top-2 right-2 px-1.5 py-0.5 rounded font-mono text-[9.5px] font-medium tracking-wide bg-black/70 text-white/95 backdrop-blur-sm leading-none"
+              v-if="item.unreadCount > 0 && !bulkMode"
+              :key="item.unreadCount"
+              class="number-pop absolute top-2 left-2 z-10 px-1.5 py-0.5 rounded-[4px] font-mono text-[10.5px] font-semibold bg-[var(--accent-primary)] text-white shadow"
             >
-              {{ formatBadgeLabel(item) }}
+              {{ item.unreadCount }}
             </span>
 
-            <!-- Real progress hairline at cover bottom -->
+            <!-- Hover Favorite Action -->
+            <div
+              v-if="!bulkMode"
+              class="absolute top-1.5 right-1.5 z-10 transition-opacity duration-150"
+              :class="item.favorite ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'"
+              @click.stop
+            >
+              <LiquidHeartButton
+                :active="item.favorite"
+                size="sm"
+                @toggle="store.toggleFavorite(item.id)"
+              />
+            </div>
+
+            <!-- Bulk Checkbox -->
+            <div
+              v-if="bulkMode"
+              class="absolute top-2 left-2 z-20"
+              @click.stop="toggleSelect(item.id)"
+            >
+              <CheckboxCheck :checked="selectedIds.has(item.id)" />
+            </div>
+
+            <!-- Flush 2px Reading Progress Hairline -->
             <div
               v-if="store.getSeriesProgressPercent(item.id) > 0"
-              class="absolute bottom-0 inset-x-0 h-[3px] bg-black/55"
+              class="absolute bottom-0 inset-x-0 h-[2.5px] bg-black/45 z-10"
             >
               <div
-                class="h-full transition-[width] duration-300"
+                class="h-full"
                 :class="item.mediaType === 'novel' ? 'bg-[var(--accent-novel)]' : 'bg-[var(--accent-primary)]'"
                 :style="{ width: `${store.getSeriesProgressPercent(item.id)}%` }"
               />
             </div>
+
+            <span class="book-cover-glare" />
           </div>
 
-          <div class="mt-2 space-y-0.5 px-0.5">
-            <p class="text-[12.5px] font-medium text-[var(--text-primary)] line-clamp-2 leading-snug group-hover:text-[var(--accent-primary)] transition-colors">
+          <div class="mt-2.5 space-y-0.5 px-0.5">
+            <p class="text-[13px] font-medium leading-[1.35] text-[var(--text-primary)] line-clamp-2 group-hover:text-[var(--accent-primary)] transition-colors">
               {{ item.title }}
             </p>
             <p class="text-[11px] text-[var(--text-muted)] truncate">
-              {{ item.author }}
+              {{ formatMetaLine(item) }}
             </p>
           </div>
         </div>
       </div>
     </div>
 
-    <!-- Floating Bulk Action Bar -->
-    <Transition name="bar-up">
+    <!-- Bulk Action Bar -->
+    <Transition name="view-swap">
       <div
         v-if="bulkMode && selectedIds.size > 0"
-        class="absolute bottom-5 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 px-3 py-2 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-strong)]"
+        class="fixed bottom-5 left-1/2 -translate-x-1/2 z-40 flex items-center gap-2 px-3 py-2 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-strong)]"
         :style="{ boxShadow: 'var(--shadow-popover)' }"
       >
-        <span class="font-mono text-xs font-medium text-[var(--text-primary)] px-2 tabular-nums">
+        <span :key="selectedIds.size" class="number-pop font-mono text-xs text-[var(--text-primary)] px-2">
           {{ selectedIds.size }} selected
         </span>
+        <button
+          type="button"
+          @click="selectAllFiltered"
+          class="h-7.5 px-2.5 rounded-md text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+        >
+          {{ selectedIds.size === filteredSeries.length ? 'Clear' : 'All' }}
+        </button>
 
-        <div class="h-4 w-px bg-[var(--border-hairline)]" />
-
-        <div class="relative">
-          <button
-            type="button"
-            @click="bulkColOpen = !bulkColOpen"
-            class="h-8 px-2.5 inline-flex items-center gap-1.5 rounded-lg text-xs font-medium bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-[var(--text-primary)] hover:border-[var(--border-strong)] btn-momentum"
-          >
-            <FolderInput class="w-3.5 h-3.5 text-[var(--text-secondary)]" />
-            Move to
-          </button>
-          <div
-            v-if="bulkColOpen"
-            class="absolute bottom-full left-0 mb-2 w-44 p-1 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-strong)] dropdown-morph-bottom"
-            :style="{ boxShadow: 'var(--shadow-popover)' }"
-          >
+        <OriginMenu :open="bulkColOpen" origin="bottom-left" width-class="w-44" @close="bulkColOpen = false">
+          <template #trigger>
+            <button
+              type="button"
+              @click="bulkColOpen = !bulkColOpen"
+              class="h-7.5 px-2.5 inline-flex items-center gap-1.5 rounded-md text-xs bg-[var(--bg-elevated)] text-[var(--text-primary)]"
+            >
+              <FolderInput class="w-3.5 h-3.5" />
+              <span>Move</span>
+            </button>
+          </template>
+          <div class="p-1.5 space-y-0.5">
             <button
               v-for="col in store.library.collections"
               :key="col"
@@ -632,40 +711,26 @@ onBeforeUnmount(() => {
               {{ col }}
             </button>
           </div>
-        </div>
+        </OriginMenu>
 
         <button
           type="button"
           @click="applyBulkCompleted"
-          class="h-8 px-2.5 inline-flex items-center gap-1.5 rounded-lg text-xs font-medium bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-[var(--text-primary)] hover:border-[var(--border-strong)] btn-momentum"
+          class="h-7.5 px-2.5 inline-flex items-center gap-1.5 rounded-md text-xs bg-[var(--bg-elevated)] text-[var(--text-primary)]"
         >
-          <Check class="w-3.5 h-3.5 text-[var(--accent-success)]" />
-          Mark Completed
+          <Check class="w-3.5 h-3.5" />
+          <span>Complete</span>
         </button>
 
         <HoldToConfirmButton
-          label="Remove"
-          holding-label="Release to cancel"
-          compact
+          label="Hold to Remove"
+          confirming-label="Removing..."
+          size="sm"
           @confirm="applyBulkRemove"
         >
-          <template #icon>
-            <Trash2 class="w-3.5 h-3.5" />
-          </template>
+          <template #icon><Trash2 class="w-3.5 h-3.5" /></template>
         </HoldToConfirmButton>
       </div>
     </Transition>
   </div>
 </template>
-
-<style scoped>
-.bar-up-enter-active,
-.bar-up-leave-active {
-  transition: opacity 180ms ease, transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-.bar-up-enter-from,
-.bar-up-leave-to {
-  opacity: 0;
-  transform: translate(-50%, 14px) scale(0.97);
-}
-</style>

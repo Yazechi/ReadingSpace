@@ -48,6 +48,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import com.readingspace.app.data.BrowseFilters
 import com.readingspace.app.data.SourceHealth
 import com.readingspace.app.data.SourceSeries
 import com.readingspace.app.sources.SourceClient
@@ -77,16 +78,40 @@ fun BrowseScreen(
     var isLoading by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
+    // Filter state (Comic Type, Status, Genre, Hide MTL/AI)
+    var filterComicType by remember { mutableStateOf("") }
+    var filterStatus by remember { mutableStateOf("") }
+    var filterGenre by remember { mutableStateOf("") }
+    var excludeAiMtl by remember { mutableStateOf(false) }
+
+    val isNovelSource = SourceClient.getSource(activeSourceId)?.mediaType == "novel"
+    val comicTypeOptions = listOf("" to "All", "Manga" to "Manga", "Manhwa" to "Manhwa", "Manhua" to "Manhua")
+    val statusOptions = listOf("" to "Any", "ongoing" to "Ongoing", "completed" to "Completed")
+    val genreOptions = if (isNovelSource) {
+        listOf("", "Action", "Fantasy", "Romance", "Adventure", "Mystery", "Sci-fi", "System")
+    } else {
+        listOf("", "Action", "Adventure", "Comedy", "Drama", "Fantasy", "Isekai", "Romance", "Horror")
+    }
+
+    fun buildFilters(): BrowseFilters = BrowseFilters(
+        comicType = if (!isNovelSource) filterComicType else "",
+        status = filterStatus,
+        genre = filterGenre,
+        sort = "popular",
+        excludeAiMtl = isNovelSource && excludeAiMtl
+    )
+
     fun loadFeed(sourceId: String, query: String) {
         scope.launch {
             isLoading = true
             errorMsg = null
             activeQueryLabel = if (query.isBlank()) "Popular" else "Results for \"${query.trim()}\""
             val start = System.currentTimeMillis()
+            val filters = buildFilters()
             val outcome = if (query.isBlank()) {
-                SourceClient.getPopular(sourceId, 1)
+                SourceClient.getPopular(sourceId, 1, filters)
             } else {
-                SourceClient.search(sourceId, query.trim(), 1)
+                SourceClient.search(sourceId, query.trim(), 1, filters)
             }
             val elapsed = System.currentTimeMillis() - start
             outcome.onSuccess { list ->
@@ -116,7 +141,7 @@ fun BrowseScreen(
         }
     }
 
-    LaunchedEffect(activeSourceId) {
+    LaunchedEffect(activeSourceId, filterComicType, filterStatus, filterGenre, excludeAiMtl) {
         loadFeed(activeSourceId, searchQuery)
     }
 
@@ -208,6 +233,48 @@ fun BrowseScreen(
                 modifier = Modifier.height(52.dp)
             ) {
                 Text("Go", fontWeight = FontWeight.SemiBold)
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
+
+        // Filter Chips Row (Comic Type / Status / Genre / Hide MTL-AI)
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            if (!isNovelSource) {
+                items(comicTypeOptions) { (value, label) ->
+                    FlatMetaChip(
+                        label = label,
+                        selected = filterComicType == value,
+                        onClick = { filterComicType = value }
+                    )
+                }
+            } else {
+                item {
+                    FlatMetaChip(
+                        label = if (excludeAiMtl) "MTL / AI Hidden" else "Hide MTL / AI",
+                        selected = excludeAiMtl,
+                        onClick = { excludeAiMtl = !excludeAiMtl }
+                    )
+                }
+            }
+            items(statusOptions) { (value, label) ->
+                if (value.isNotEmpty()) {
+                    FlatMetaChip(
+                        label = label,
+                        selected = filterStatus == value,
+                        onClick = { filterStatus = if (filterStatus == value) "" else value }
+                    )
+                }
+            }
+            items(genreOptions.filter { it.isNotEmpty() }) { genre ->
+                FlatMetaChip(
+                    label = genre,
+                    selected = filterGenre == genre,
+                    onClick = { filterGenre = if (filterGenre == genre) "" else genre }
+                )
             }
         }
 

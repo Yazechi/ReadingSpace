@@ -163,6 +163,20 @@ pub struct SourceSeries {
     pub media_type: MediaType,
     pub tags: Vec<String>,
     pub referer: Option<String>,
+    #[serde(default)]
+    pub is_mtl: bool,
+    #[serde(default)]
+    pub comic_type: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowseFilters {
+    pub comic_type: Option<String>,     // "Manga" | "Manhwa" | "Manhua" | "OEL"
+    pub status: Option<String>,         // "ongoing" | "completed" | "hiatus" | "canceled"
+    pub genre: Option<String>,          // e.g. "Action", "Fantasy", "romance"
+    pub sort: Option<String>,           // "popular" | "latest" | "newest" | "alphabet" | "rating"
+    pub exclude_ai_mtl: Option<bool>,   // true = filter out MTL / AI-generated novels
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -73,6 +73,8 @@ fn parse_list(html: &str) -> Result<Vec<SourceSeries>> {
             media_type: MediaType::Novel,
             tags: vec![],
             referer: Some(format!("{}/", BASE_URL)),
+            is_mtl: false,
+            comic_type: None,
         });
     }
     Ok(results)

@@ -1,4 +1,4 @@
-use crate::models::{ChapterContent, MediaType, SourceChapter, SourceSeries};
+use crate::models::{BrowseFilters, ChapterContent, MediaType, SourceChapter, SourceSeries};
 use crate::proxy::BROWSER_UA;
 use anyhow::{anyhow, Result};
 use scraper::{Html, Selector};
@@ -13,7 +13,7 @@ fn client() -> Result<reqwest::Client> {
         .build()?)
 }
 
-fn parse_items(html: &str) -> Vec<SourceSeries> {
+fn parse_items(html: &str, status_hint: Option<&str>) -> Vec<SourceSeries> {
     let doc = Html::parse_document(html);
     let item_sel = Selector::parse("#book_list .item").unwrap();
     let title_sel = Selector::parse(".title a").unwrap();
@@ -22,7 +22,7 @@ fn parse_items(html: &str) -> Vec<SourceSeries> {
     let genre_sel = Selector::parse(".genres a").unwrap();
 
     let mut results = Vec::new();
-    for item in doc.select(&item_sel).take(24) {
+    for item in doc.select(&item_sel) {
         let Some(link) = item.select(&title_sel).next() else {
             continue;
         };
@@ -46,10 +46,19 @@ fn parse_items(html: &str) -> Vec<SourceSeries> {
             .next()
             .map(|el| el.text().collect::<String>().trim().to_lowercase())
             .unwrap_or_else(|| "ongoing".to_string());
-        let tags = item
+
+        if let Some(target) = status_hint.filter(|s| !s.is_empty()) {
+            let norm = target.to_lowercase();
+            let check = if norm == "complete" { "completed" } else { &norm };
+            if !status.contains(check) {
+                continue;
+            }
+        }
+
+        let tags: Vec<String> = item
             .select(&genre_sel)
             .map(|el| el.text().collect::<String>().trim().to_string())
-            .take(5)
+            .take(6)
             .collect();
 
         results.push(SourceSeries {
@@ -63,19 +72,40 @@ fn parse_items(html: &str) -> Vec<SourceSeries> {
             media_type: MediaType::Manga,
             tags,
             referer: Some(format!("{}/", BASE_URL)),
+            is_mtl: false,
+            comic_type: Some("Manga".to_string()),
         });
+        if results.len() >= 28 {
+            break;
+        }
     }
     results
 }
 
-pub async fn get_popular(_page: u32) -> Result<Vec<SourceSeries>> {
-    let html = client()?.get(BASE_URL).send().await?.text().await?;
-    Ok(parse_items(&html))
+pub async fn get_popular(page: u32, filters: Option<&BrowseFilters>) -> Result<Vec<SourceSeries>> {
+    let default_f = BrowseFilters::default();
+    let f = filters.unwrap_or(&default_f);
+    let url = if let Some(ref g) = f.genre.as_ref().filter(|s| !s.is_empty()) {
+        let slug = g.trim().to_lowercase().replace(' ', "-");
+        if page > 1 {
+            format!("{}/genre/{}/page/{}", BASE_URL, slug, page)
+        } else {
+            format!("{}/genre/{}", BASE_URL, slug)
+        }
+    } else if page > 1 {
+        format!("{}/page/{}", BASE_URL, page)
+    } else {
+        BASE_URL.to_string()
+    };
+    let html = client()?.get(&url).send().await?.text().await?;
+    Ok(parse_items(&html, f.status.as_deref()))
 }
 
-pub async fn search(query: &str, _page: u32) -> Result<Vec<SourceSeries>> {
+pub async fn search(query: &str, page: u32, filters: Option<&BrowseFilters>) -> Result<Vec<SourceSeries>> {
+    let default_f = BrowseFilters::default();
+    let f = filters.unwrap_or(&default_f);
     if query.trim().is_empty() {
-        return get_popular(1).await;
+        return get_popular(page, Some(f)).await;
     }
     let q = query.trim().replace(' ', "+");
     let url = format!("{}/?search={}&search_by=book_name", BASE_URL, q);
@@ -83,7 +113,6 @@ pub async fn search(query: &str, _page: u32) -> Result<Vec<SourceSeries>> {
     let final_url = resp.url().to_string();
     let html = resp.text().await?;
 
-    // If MangaKatana redirects straight to a single series page
     if final_url.contains("/manga/") && !html.contains("id=\"book_list\"") {
         let external_id = final_url
             .trim_start_matches(BASE_URL)
@@ -93,7 +122,12 @@ pub async fn search(query: &str, _page: u32) -> Result<Vec<SourceSeries>> {
             return Ok(vec![details]);
         }
     }
-    Ok(parse_items(&html))
+    let mut items = parse_items(&html, f.status.as_deref());
+    if let Some(ref g) = f.genre.as_ref().filter(|s| !s.is_empty()) {
+        let target = g.to_lowercase();
+        items.retain(|it| it.tags.iter().any(|t| t.to_lowercase().contains(&target)));
+    }
+    Ok(items)
 }
 
 fn get_details_from_html(external_id: &str, html: &str) -> Result<SourceSeries> {
@@ -130,6 +164,8 @@ fn get_details_from_html(external_id: &str, html: &str) -> Result<SourceSeries> 
         media_type: MediaType::Manga,
         tags: vec![],
         referer: Some(format!("{}/", BASE_URL)),
+        is_mtl: false,
+        comic_type: Some("Manga".to_string()),
     })
 }
 
@@ -184,7 +220,6 @@ pub async fn get_chapter_content(chapter_id: &str) -> Result<ChapterContent> {
         .text()
         .await?;
 
-    // Extract JS array `var thzq=[ 'https://...', ... ];`
     let mut pages = Vec::new();
     if let Some(start) = html.find("var thzq=[") {
         let rest = &html[start + 10..];

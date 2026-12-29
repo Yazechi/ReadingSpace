@@ -8,7 +8,7 @@ pub mod standardebooks;
 pub mod syosetu;
 pub mod weebcentral;
 
-use crate::models::{ChapterContent, MediaType, SourceChapter, SourceInfo, SourceSeries};
+use crate::models::{BrowseFilters, ChapterContent, MediaType, SourceChapter, SourceInfo, SourceSeries};
 use crate::proxy::BROWSER_UA;
 use anyhow::{anyhow, Result};
 use std::time::Duration;
@@ -175,26 +175,44 @@ pub async fn check_source_health(source_id: &str) -> SourceInfo {
             }
         }
         Err(e) => {
-            let msg = e.to_string().to_lowercase();
-            if msg.contains("certificate") || msg.contains("invalid peer") {
+            use std::error::Error as StdError;
+            let mut chain = e.to_string();
+            let mut cur = e.source();
+            while let Some(src) = cur {
+                chain.push_str(" | ");
+                chain.push_str(&src.to_string());
+                cur = src.source();
+            }
+            let msg = chain.to_lowercase();
+            if msg.contains("certificate")
+                || msg.contains("invalid peer")
+                || msg.contains("notvalidforname")
+                || msg.contains("unknownissuer")
+                || msg.contains("tls")
+                || msg.contains("handshake")
+            {
                 info.status = "blocked".to_string();
                 info.status_message = Some("ISP SSL/DNS block detected".to_string());
             } else {
                 info.status = "error".to_string();
-                info.status_message = Some(e.to_string());
+                info.status_message = Some(chain);
             }
         }
     }
     info
 }
 
-pub async fn get_popular(source_id: &str, page: u32) -> Result<Vec<SourceSeries>> {
+pub async fn get_popular(
+    source_id: &str,
+    page: u32,
+    filters: Option<&BrowseFilters>,
+) -> Result<Vec<SourceSeries>> {
     match source_id {
-        "weebcentral" => weebcentral::get_popular(page).await,
-        "mangakatana" => mangakatana::get_popular(page).await,
-        "mangadex" => mangadex::get_popular(page).await,
+        "weebcentral" => weebcentral::get_popular(page, filters).await,
+        "mangakatana" => mangakatana::get_popular(page, filters).await,
+        "mangadex" => mangadex::get_popular(page, filters).await,
         "mangahook" => mangahook::get_popular(page).await,
-        "novelbuddy" => novelbuddy::get_popular(page).await,
+        "novelbuddy" => novelbuddy::get_popular(page, filters).await,
         "gutendex" => gutendex::get_popular(page).await,
         "syosetu" => syosetu::get_popular(page).await,
         "standardebooks" => standardebooks::get_popular(page).await,
@@ -203,13 +221,18 @@ pub async fn get_popular(source_id: &str, page: u32) -> Result<Vec<SourceSeries>
     }
 }
 
-pub async fn search_source(source_id: &str, query: &str, page: u32) -> Result<Vec<SourceSeries>> {
+pub async fn search_source(
+    source_id: &str,
+    query: &str,
+    page: u32,
+    filters: Option<&BrowseFilters>,
+) -> Result<Vec<SourceSeries>> {
     match source_id {
-        "weebcentral" => weebcentral::search(query, page).await,
-        "mangakatana" => mangakatana::search(query, page).await,
-        "mangadex" => mangadex::search(query, page).await,
+        "weebcentral" => weebcentral::search(query, page, filters).await,
+        "mangakatana" => mangakatana::search(query, page, filters).await,
+        "mangadex" => mangadex::search(query, page, filters).await,
         "mangahook" => mangahook::search(query, page).await,
-        "novelbuddy" => novelbuddy::search(query, page).await,
+        "novelbuddy" => novelbuddy::search(query, page, filters).await,
         "gutendex" => gutendex::search(query, page).await,
         "syosetu" => syosetu::search(query, page).await,
         "standardebooks" => standardebooks::search(query, page).await,

@@ -336,7 +336,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="flex-1 flex flex-col min-h-0 overflow-hidden bg-[var(--bg-canvas)] clip-reveal">
+  <div class="flex-1 flex flex-col min-h-0 overflow-hidden bg-[var(--bg-canvas)]">
     <!-- Top Back Bar -->
     <header class="shrink-0 h-14 px-6 border-b border-[var(--border-hairline)] flex items-center justify-between bg-[var(--bg-canvas)]/90 backdrop-blur z-20">
       <button
@@ -358,7 +358,7 @@ onBeforeUnmount(() => {
     <!-- Full-View Scrollable Detail Canvas -->
     <div class="flex-1 overflow-y-auto">
       <!-- Subtle Masked Cover Backdrop Header -->
-      <section class="relative border-b border-[var(--border-hairline)] overflow-hidden">
+      <section class="relative border-b border-[var(--border-hairline)] overflow-hidden clip-reveal">
         <div
           v-if="backdropUrl"
           aria-hidden="true"

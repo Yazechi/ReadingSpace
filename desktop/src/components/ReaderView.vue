@@ -153,9 +153,9 @@ async function loadChapter(ch: SourceChapter) {
   naturalLandscape.value = {};
   try {
     content.value = await store.getChapterContent(
+      props.series.id,
       props.series.sourceId,
-      ch.id,
-      props.series.id
+      ch.id
     );
     const saved = store.progress.items[`${props.series.id}:${ch.id}`];
     if (saved && saved.currentPage > 0 && saved.currentPage < (content.value.pages.length || 1)) {

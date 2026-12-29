@@ -57,6 +57,8 @@ fn parse_list(html: &str) -> Vec<SourceSeries> {
             media_type: MediaType::Novel,
             tags: vec!["Classic".to_string(), "Public Domain".to_string()],
             referer: Some(format!("{}/", BASE_URL)),
+            is_mtl: false,
+            comic_type: None,
         });
     }
     results

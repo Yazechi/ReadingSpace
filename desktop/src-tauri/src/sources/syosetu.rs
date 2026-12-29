@@ -34,6 +34,8 @@ fn parse_item(item: &Value) -> Option<SourceSeries> {
         media_type: MediaType::Novel,
         tags: vec!["JP".to_string(), "Web Novel".to_string()],
         referer: Some(format!("{}/", BASE_URL)),
+        is_mtl: false,
+        comic_type: None,
     })
 }
 

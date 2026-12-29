@@ -45,6 +45,8 @@ fn parse_book(b: &Value) -> Option<SourceSeries> {
         media_type: MediaType::Novel,
         tags,
         referer: Some("https://www.gutenberg.org/".to_string()),
+        is_mtl: false,
+        comic_type: None,
     })
 }
 

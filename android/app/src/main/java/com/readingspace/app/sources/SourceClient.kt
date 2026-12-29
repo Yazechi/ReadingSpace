@@ -2,6 +2,7 @@ package com.readingspace.app.sources
 
 import android.content.Context
 import coil.request.ImageRequest
+import com.readingspace.app.data.BrowseFilters
 import com.readingspace.app.data.ChapterContent
 import com.readingspace.app.data.LocalStorage
 import com.readingspace.app.data.SourceChapter
@@ -249,13 +250,17 @@ object SourceClient {
         }
     }
 
-    suspend fun getPopular(sourceId: String, page: Int = 1): Result<List<SourceSeries>> =
+    suspend fun getPopular(
+        sourceId: String,
+        page: Int = 1,
+        filters: BrowseFilters = BrowseFilters()
+    ): Result<List<SourceSeries>> =
         withContext(Dispatchers.IO) {
             runCatching {
                 when (sourceId) {
-                    "weebcentral" -> popularWeebCentral()
+                    "weebcentral" -> searchWeebCentral("", filters)
                     "mangakatana" -> popularMangaKatana(page)
-                    "novelbuddy" -> popularNovelBuddy(page)
+                    "novelbuddy" -> searchNovelBuddy("", page, filters)
                     "gutendex" -> searchGutendex("", page)
                     "syosetu" -> searchSyosetu("", page)
                     "standardebooks" -> searchStandardEbooks("", page)
@@ -266,14 +271,19 @@ object SourceClient {
             }
         }
 
-    suspend fun search(sourceId: String, query: String, page: Int = 1): Result<List<SourceSeries>> =
+    suspend fun search(
+        sourceId: String,
+        query: String,
+        page: Int = 1,
+        filters: BrowseFilters = BrowseFilters()
+    ): Result<List<SourceSeries>> =
         withContext(Dispatchers.IO) {
-            if (query.isBlank()) return@withContext getPopular(sourceId, page)
+            if (query.isBlank()) return@withContext getPopular(sourceId, page, filters)
             runCatching {
                 when (sourceId) {
-                    "weebcentral" -> searchWeebCentral(query)
+                    "weebcentral" -> searchWeebCentral(query, filters)
                     "mangakatana" -> searchMangaKatana(query, page)
-                    "novelbuddy" -> searchNovelBuddy(query, page)
+                    "novelbuddy" -> searchNovelBuddy(query, page, filters)
                     "gutendex" -> searchGutendex(query, page)
                     "syosetu" -> searchSyosetu(query, page)
                     "standardebooks" -> searchStandardEbooks(query, page)
@@ -441,10 +451,35 @@ object SourceClient {
         return if (results.isNotEmpty()) results.take(30) else searchWeebCentral("one")
     }
 
-    private fun searchWeebCentral(query: String): List<SourceSeries> {
-        val q = URLEncoder.encode(query.trim(), "UTF-8")
+    private fun searchWeebCentral(query: String, filters: BrowseFilters = BrowseFilters()): List<SourceSeries> {
+        val sortParam = when (filters.sort.lowercase()) {
+            "latest" -> "Latest Updates"
+            "newest" -> "Recently Added"
+            "alphabet" -> "Alphabet"
+            else -> if (query.isBlank()) "Popularity" else "Best Match"
+        }
+        val params = StringBuilder("https://weebcentral.com/search/data?display_mode=Full+Display")
+        params.append("&sort=").append(URLEncoder.encode(sortParam, "UTF-8"))
+        if (query.isBlank()) params.append("&order=Descending")
+        else params.append("&text=").append(URLEncoder.encode(query.trim(), "UTF-8"))
+        if (filters.comicType.isNotBlank()) {
+            params.append("&included_type=").append(URLEncoder.encode(filters.comicType, "UTF-8"))
+        }
+        if (filters.status.isNotBlank()) {
+            val mapped = when (filters.status.lowercase()) {
+                "ongoing" -> "Ongoing"
+                "completed", "complete" -> "Complete"
+                "hiatus" -> "Hiatus"
+                "canceled", "cancelled" -> "Canceled"
+                else -> filters.status
+            }
+            params.append("&included_status=").append(URLEncoder.encode(mapped, "UTF-8"))
+        }
+        if (filters.genre.isNotBlank()) {
+            params.append("&included_tag=").append(URLEncoder.encode(filters.genre, "UTF-8"))
+        }
         val (_, html) = executeGet(
-            "https://weebcentral.com/search/data?text=$q&display_mode=Full+Display",
+            params.toString(),
             "https://weebcentral.com/",
             "WeebCentral"
         )
@@ -728,6 +763,11 @@ object SourceClient {
                 if (name.isNotBlank()) tags.add(name)
             }
         }
+        val isMtl = item.optBoolean("isMtl", false) ||
+            item.optBoolean("isAi", false) ||
+            tags.any { it.equals("mtl", true) || it.contains("ai-generated", true) } ||
+            item.optString("summary").contains("machine translated", true) ||
+            item.optString("summary").contains("ai-generated", true)
         return SourceSeries(
             externalId = url,
             sourceId = "novelbuddy",
@@ -737,18 +777,40 @@ object SourceClient {
             synopsis = item.optString("summary"),
             status = item.optString("status", "ongoing"),
             mediaType = "novel",
-            tags = tags
+            tags = tags,
+            isMtl = isMtl
         )
     }
 
     private fun popularNovelBuddy(page: Int): List<SourceSeries> {
-        return searchNovelBuddy("", page)
+        return searchNovelBuddy("", page, BrowseFilters())
     }
 
-    private fun searchNovelBuddy(query: String, page: Int): List<SourceSeries> {
+    private fun searchNovelBuddy(
+        query: String,
+        page: Int,
+        filters: BrowseFilters = BrowseFilters()
+    ): List<SourceSeries> {
         val q = URLEncoder.encode(query.trim(), "UTF-8")
+        val url = StringBuilder("https://novelbuddy.me/search?q=$q&page=${page.coerceAtLeast(1)}")
+        if (filters.status.isNotBlank()) {
+            val st = when (filters.status.lowercase()) {
+                "complete", "completed" -> "completed"
+                "canceled", "cancelled" -> "cancelled"
+                else -> filters.status.lowercase()
+            }
+            url.append("&status=").append(URLEncoder.encode(st, "UTF-8"))
+        }
+        if (filters.genre.isNotBlank()) {
+            val slug = filters.genre.trim().lowercase().replace(' ', '-')
+            url.append("&genres=").append(URLEncoder.encode(slug, "UTF-8"))
+        }
+        if (filters.sort.isNotBlank()) {
+            val s = if (filters.sort == "alphabet") "alphabetical" else filters.sort
+            url.append("&sort=").append(URLEncoder.encode(s, "UTF-8"))
+        }
         val (_, html) = executeGet(
-            "https://novelbuddy.me/search?q=$q&page=${page.coerceAtLeast(1)}",
+            url.toString(),
             "https://novelbuddy.me/",
             "NovelBuddy"
         )
@@ -757,7 +819,14 @@ object SourceClient {
         val results = mutableListOf<SourceSeries>()
         for (i in 0 until arr.length()) {
             val obj = arr.optJSONObject(i) ?: continue
-            parseNovelBuddyItem(obj)?.let { results.add(it) }
+            val parsed = parseNovelBuddyItem(obj) ?: continue
+            if (filters.excludeAiMtl && parsed.isMtl) continue
+            if (filters.status.isNotBlank()) {
+                val target = if (filters.status.equals("complete", true)) "completed" else filters.status.lowercase()
+                if (!parsed.status.lowercase().contains(target)) continue
+            }
+            if (filters.genre.isNotBlank() && parsed.tags.none { it.contains(filters.genre, true) }) continue
+            results.add(parsed)
         }
         return results
     }

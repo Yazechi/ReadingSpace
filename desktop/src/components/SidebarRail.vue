@@ -2,18 +2,21 @@
 import {
   BarChart3,
   BookOpen,
+  Check,
   Clock,
   Compass,
   Download,
+  Eye,
   EyeOff,
   Palette,
   PanelLeftClose,
   PanelLeftOpen,
   Settings,
 } from "lucide-vue-next";
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, ref } from "vue";
 import { useAppStore } from "../stores/app";
 import type { AppTheme, TabId } from "../types";
+import OriginMenu from "./ui/OriginMenu.vue";
 
 defineProps<{
   activeTab: TabId;
@@ -25,8 +28,7 @@ const emit = defineEmits<{
 
 const store = useAppStore();
 const collapsed = ref(false);
-const themeMenuOpen = ref(false);
-const themeWrapRef = ref<HTMLElement | null>(null);
+const themeOpen = ref(false);
 
 const navItems: {
   id: TabId;
@@ -42,12 +44,16 @@ const navItems: {
   { id: "settings", label: "Settings", shortcut: "Ctrl+6", icon: Settings },
 ];
 
-const themes: { id: AppTheme; label: string; swatch: string; ink: string }[] = [
-  { id: "obsidian", label: "Archival Obsidian", swatch: "#090A0D", ink: "#F4F5F7" },
-  { id: "daylight", label: "Studio Daylight", swatch: "#F5F6F8", ink: "#111318" },
-  { id: "dusk-slate", label: "Dusk Slate", swatch: "#14171F", ink: "#E6E9EF" },
-  { id: "warm-paper", label: "Warm Paper", swatch: "#F4EFE6", ink: "#2C2620" },
+const themes: { id: AppTheme; label: string; swatch: string; ring: string }[] = [
+  { id: "obsidian", label: "Archival Obsidian", swatch: "#0b0c10", ring: "#e04f54" },
+  { id: "daylight", label: "Studio Daylight", swatch: "#f6f7f9", ring: "#111318" },
+  { id: "dusk-slate", label: "Dusk Slate", swatch: "#14171f", ring: "#5c7cfa" },
+  { id: "warm-paper", label: "Warm Paper", swatch: "#f4efe6", ring: "#c93b40" },
 ];
+
+const currentThemeLabel = computed(
+  () => themes.find((t) => t.id === store.settings.theme)?.label || "Archival Obsidian"
+);
 
 const activeDownloadCount = computed(
   () =>
@@ -63,73 +69,35 @@ const totalUnread = computed(() =>
 function selectTheme(id: AppTheme) {
   store.applyTheme(id);
   store.persistSettings();
-  themeMenuOpen.value = false;
-  const t = themes.find((x) => x.id === id);
-  if (t) store.showToast(`Theme: ${t.label}`, "info");
+  themeOpen.value = false;
 }
-
-function toggleIncognito() {
-  store.settings.incognito = !store.settings.incognito;
-  store.persistSettings();
-  store.showToast(
-    store.settings.incognito
-      ? "Incognito enabled — progress will not be recorded"
-      : "Incognito disabled",
-    "info"
-  );
-}
-
-function handleOutsideClick(e: MouseEvent) {
-  if (
-    themeMenuOpen.value &&
-    themeWrapRef.value &&
-    !themeWrapRef.value.contains(e.target as Node)
-  ) {
-    themeMenuOpen.value = false;
-  }
-}
-
-onMounted(() => document.addEventListener("mousedown", handleOutsideClick));
-onBeforeUnmount(() => document.removeEventListener("mousedown", handleOutsideClick));
 </script>
 
 <template>
   <aside
-    :class="collapsed ? 'w-[60px]' : 'w-[220px]'"
-    class="relative flex flex-col justify-between border-r border-[var(--border-hairline)] bg-[var(--bg-surface)] transition-[width] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] select-none shrink-0 z-20"
+    :class="collapsed ? 'w-[58px]' : 'w-[212px]'"
+    class="flex flex-col justify-between bg-[var(--bg-rail)] border-r border-[var(--border-hairline)] transition-[width] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] select-none shrink-0"
   >
     <div>
-      <!-- Brand header -->
+      <!-- Brand Header -->
       <div
-        class="flex items-center h-14 border-b border-[var(--border-hairline)]"
-        :class="collapsed ? 'justify-center px-2' : 'justify-between px-3.5'"
+        class="h-14 flex items-center border-b border-[var(--border-hairline)]"
+        :class="collapsed ? 'justify-center px-2' : 'justify-between px-4'"
       >
-        <div
-          v-if="!collapsed"
-          class="flex items-center gap-2.5 min-w-0"
-        >
-          <!-- Geometric open-book brand mark -->
+        <div v-if="!collapsed" class="flex items-center gap-2.5 min-w-0">
           <svg
             viewBox="0 0 24 24"
+            class="w-[18px] h-[18px] text-[var(--accent-primary)] shrink-0"
             fill="none"
-            class="w-5 h-5 shrink-0 text-[var(--accent-primary)]"
-            aria-hidden="true"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
           >
-            <path
-              d="M3 6.2C3 5.54 3.54 5 4.2 5H9.6C10.93 5 12 6.07 12 7.4V19.2C11.4 18.45 10.48 18 9.45 18H4.2C3.54 18 3 17.46 3 16.8V6.2Z"
-              stroke="currentColor"
-              stroke-width="1.8"
-              stroke-linejoin="round"
-            />
-            <path
-              d="M21 6.2C21 5.54 20.46 5 19.8 5H14.4C13.07 5 12 6.07 12 7.4V19.2C12.6 18.45 13.52 18 14.55 18H19.8C20.46 18 21 17.46 21 16.8V6.2Z"
-              stroke="currentColor"
-              stroke-width="1.8"
-              stroke-linejoin="round"
-            />
-            <path d="M16 5V10.5L17.6 9.3L19.2 10.5V5" fill="currentColor" />
+            <path d="M2 5.5A2.5 2.5 0 0 1 4.5 3H12v17H4.5A2.5 2.5 0 0 0 2 22V5.5Z" />
+            <path d="M22 5.5A2.5 2.5 0 0 0 19.5 3H12v17h7.5a2.5 2.5 0 0 1 2.5 2V5.5Z" />
           </svg>
-          <span class="font-semibold tracking-tight text-[13.5px] text-[var(--text-primary)] truncate">
+          <span class="text-[13.5px] font-semibold tracking-[-0.02em] text-[var(--text-primary)] truncate">
             ReadingSpace
           </span>
         </div>
@@ -137,148 +105,128 @@ onBeforeUnmount(() => document.removeEventListener("mousedown", handleOutsideCli
         <button
           type="button"
           @click="collapsed = !collapsed"
-          class="p-1.5 rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] btn-momentum"
+          class="p-1.5 rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] btn-momentum"
           :title="collapsed ? 'Expand sidebar' : 'Collapse sidebar'"
         >
-          <PanelLeftOpen v-if="collapsed" class="w-4 h-4" />
-          <PanelLeftClose v-else class="w-4 h-4" />
+          <Transition name="icon-swap" mode="out-in">
+            <PanelLeftOpen v-if="collapsed" key="open" class="w-4 h-4" />
+            <PanelLeftClose v-else key="close" class="w-4 h-4" />
+          </Transition>
         </button>
       </div>
 
-      <!-- Primary Navigation -->
-      <nav class="p-2 space-y-0.5" aria-label="Primary navigation">
+      <!-- Navigation Links -->
+      <nav class="p-2.5 space-y-0.5">
         <button
           v-for="item in navItems"
           :key="item.id"
           type="button"
           @click="emit('update:activeTab', item.id)"
-          :title="collapsed ? `${item.label} (${item.shortcut})` : undefined"
+          :title="`${item.label} (${item.shortcut})`"
           :class="[
-            collapsed ? 'justify-center px-0' : 'justify-between px-2.5',
+            collapsed ? 'justify-center px-0' : 'px-2.5 gap-2.5',
             activeTab === item.id
-              ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)]'
-              : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]/55 hover:text-[var(--text-primary)]',
+              ? 'bg-[var(--bg-elevated)]/90 text-[var(--text-primary)] font-medium'
+              : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/45',
           ]"
-          class="group w-full h-9 flex items-center rounded-md text-[13px] font-medium btn-momentum relative"
+          class="relative w-full h-9 flex items-center rounded-lg text-[13px] btn-momentum focus:outline-none"
         >
-          <span class="flex items-center gap-2.5 min-w-0">
-            <component
-              :is="item.icon"
-              class="w-4 h-4 shrink-0"
-              :class="activeTab === item.id ? 'text-[var(--accent-primary)]' : 'text-[var(--text-muted)] group-hover:text-[var(--text-secondary)]'"
-            />
-            <span v-if="!collapsed" class="truncate">{{ item.label }}</span>
-          </span>
-
-          <template v-if="!collapsed">
-            <span
-              v-if="item.id === 'downloads' && activeDownloadCount > 0"
-              class="font-mono text-[10px] px-1.5 py-0.5 rounded bg-[var(--accent-primary)]/15 text-[var(--accent-primary)] tabular-nums"
-            >
-              {{ activeDownloadCount }}
-            </span>
-            <span
-              v-else-if="item.id === 'library' && totalUnread > 0"
-              class="font-mono text-[10px] text-[var(--text-muted)] tabular-nums"
-            >
-              {{ totalUnread }}
-            </span>
-            <span
-              v-else
-              class="font-mono text-[10px] text-[var(--text-muted)] opacity-0 group-hover:opacity-75 transition-opacity"
-            >
-              {{ item.shortcut.replace('Ctrl+', '^') }}
-            </span>
-          </template>
           <span
-            v-else-if="item.id === 'downloads' && activeDownloadCount > 0"
-            class="absolute top-1.5 right-2 h-1.5 w-1.5 rounded-full bg-[var(--accent-primary)]"
+            v-if="activeTab === item.id && !collapsed"
+            class="absolute left-0 top-1/2 -translate-y-1/2 w-[2.5px] h-4 rounded-r bg-[var(--accent-primary)]"
           />
+          <component
+            :is="item.icon"
+            class="w-[16px] h-[16px] shrink-0"
+            :class="activeTab === item.id ? 'text-[var(--text-primary)]' : 'text-[var(--text-muted)]'"
+          />
+          <span v-if="!collapsed" class="flex-1 text-left truncate">{{ item.label }}</span>
+
+          <span
+            v-if="!collapsed && item.id === 'library' && totalUnread > 0"
+            :key="totalUnread"
+            class="number-pop font-mono text-[10.5px] px-1.5 py-0.5 rounded bg-[var(--bg-canvas)] text-[var(--text-secondary)]"
+          >
+            {{ totalUnread > 99 ? '99+' : totalUnread }}
+          </span>
+          <span
+            v-if="!collapsed && item.id === 'downloads' && activeDownloadCount > 0"
+            :key="activeDownloadCount"
+            class="number-pop font-mono text-[10.5px] px-1.5 py-0.5 rounded bg-[var(--accent-primary)]/15 text-[var(--accent-primary)]"
+          >
+            {{ activeDownloadCount }}
+          </span>
         </button>
       </nav>
     </div>
 
-    <!-- Bottom Cluster -->
-    <div class="p-2 border-t border-[var(--border-hairline)] space-y-0.5">
+    <!-- Bottom Utility Cluster -->
+    <div class="p-2.5 border-t border-[var(--border-hairline)] space-y-1">
       <button
         type="button"
-        @click="toggleIncognito"
-        :title="store.settings.incognito ? 'Incognito active' : 'Toggle Incognito mode'"
+        @click="store.settings.incognito = !store.settings.incognito; store.persistSettings()"
+        :title="store.settings.incognito ? 'Incognito active (history paused)' : 'Turn on Incognito mode'"
         :class="[
-          collapsed ? 'justify-center px-0' : 'justify-between px-2.5',
+          collapsed ? 'justify-center px-0' : 'px-2.5 gap-2.5',
           store.settings.incognito
-            ? 'text-[var(--accent-primary)] bg-[var(--accent-primary)]/10'
-            : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]/60 hover:text-[var(--text-primary)]',
+            ? 'bg-[var(--accent-primary)]/12 text-[var(--accent-primary)]'
+            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/45',
         ]"
-        class="w-full h-9 flex items-center rounded-md text-[12.5px] font-medium btn-momentum"
+        class="w-full h-9 flex items-center rounded-lg text-[12.5px] btn-momentum"
       >
-        <span class="flex items-center gap-2.5 min-w-0">
-          <EyeOff class="w-4 h-4 shrink-0" />
-          <span v-if="!collapsed" class="truncate">Incognito</span>
-        </span>
-        <span
-          v-if="!collapsed"
-          class="font-mono text-[10px] uppercase"
-          :class="store.settings.incognito ? 'text-[var(--accent-primary)]' : 'text-[var(--text-muted)]'"
-        >
-          {{ store.settings.incognito ? 'On' : 'Off' }}
+        <Transition name="icon-swap" mode="out-in">
+          <EyeOff v-if="store.settings.incognito" key="off" class="w-4 h-4 shrink-0" />
+          <Eye v-else key="on" class="w-4 h-4 shrink-0" />
+        </Transition>
+        <span v-if="!collapsed" class="flex-1 text-left truncate">
+          {{ store.settings.incognito ? 'Incognito On' : 'Incognito' }}
         </span>
       </button>
 
-      <!-- Theme Switcher Popover -->
-      <div ref="themeWrapRef" class="relative">
-        <button
-          type="button"
-          @click="themeMenuOpen = !themeMenuOpen"
-          :class="collapsed ? 'justify-center px-0' : 'justify-between px-2.5'"
-          class="w-full h-9 flex items-center rounded-md text-[12.5px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]/60 hover:text-[var(--text-primary)] btn-momentum"
-          title="Switch theme"
-        >
-          <span class="flex items-center gap-2.5 min-w-0">
+      <OriginMenu
+        :open="themeOpen"
+        :origin="collapsed ? 'left-bottom' : 'bottom-left'"
+        width-class="w-52"
+        class="w-full"
+        @close="themeOpen = false"
+      >
+        <template #trigger>
+          <button
+            type="button"
+            @click="themeOpen = !themeOpen"
+            :title="`Theme: ${currentThemeLabel}`"
+            :class="collapsed ? 'justify-center px-0' : 'px-2.5 gap-2.5'"
+            class="w-full h-9 flex items-center rounded-lg text-[12.5px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/45 btn-momentum"
+          >
             <Palette class="w-4 h-4 shrink-0 text-[var(--text-muted)]" />
-            <span v-if="!collapsed" class="truncate capitalize">
-              {{ store.settings.theme.replace('-', ' ') }}
-            </span>
-          </span>
-        </button>
+            <span v-if="!collapsed" class="flex-1 text-left truncate">{{ currentThemeLabel }}</span>
+          </button>
+        </template>
 
-        <div
-          v-if="themeMenuOpen"
-          class="absolute bottom-full mb-1.5 w-52 p-1.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-strong)] z-50 dropdown-morph-bottom"
-          :class="collapsed ? 'left-full ml-2 bottom-0 mb-0' : 'left-0'"
-          :style="{ boxShadow: 'var(--shadow-popover)' }"
-        >
-          <p class="px-2 py-1 text-[11px] font-medium text-[var(--text-muted)]">
-            Appearance
-          </p>
+        <div class="p-1.5 space-y-0.5">
           <button
             v-for="t in themes"
             :key="t.id"
             type="button"
             @click="selectTheme(t.id)"
-            class="w-full flex items-center justify-between px-2 py-1.5 rounded-md text-xs font-medium transition-colors"
+            class="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-md text-xs transition-colors"
             :class="
               store.settings.theme === t.id
-                ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)]'
+                ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)] font-medium'
                 : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]/60 hover:text-[var(--text-primary)]'
             "
           >
-            <span class="flex items-center gap-2">
+            <span class="flex items-center gap-2.5 min-w-0">
               <span
-                class="w-3.5 h-3.5 rounded-[4px] border border-white/15 shrink-0"
-                :style="{ backgroundColor: t.swatch }"
+                class="w-3.5 h-3.5 rounded-full border border-[var(--border-strong)] shrink-0"
+                :style="{ backgroundColor: t.swatch, boxShadow: `inset 0 0 0 2px ${t.swatch}, 0 0 0 1px ${t.ring}40` }"
               />
-              <span>{{ t.label }}</span>
+              <span class="truncate">{{ t.label }}</span>
             </span>
-            <span
-              v-if="store.settings.theme === t.id"
-              class="font-mono text-[10px] text-[var(--accent-primary)]"
-            >
-              Active
-            </span>
+            <Check v-if="store.settings.theme === t.id" class="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0" />
           </button>
         </div>
-      </div>
+      </OriginMenu>
     </div>
   </aside>
 </template>

@@ -5,6 +5,7 @@ import type {
   Achievement,
   AchievementsData,
   AppTheme,
+  BrowseFilters,
   ChapterContent,
   ChapterProgress,
   DownloadItem,
@@ -810,19 +811,36 @@ export const useAppStore = defineStore("app", () => {
     await Promise.all(sources.value.map((s) => checkSourceHealth(s.id)));
   }
 
-  async function getPopularSource(sourceId: string, page = 1): Promise<SourceSeries[]> {
+  async function getPopularSource(
+    sourceId: string,
+    page = 1,
+    filters?: BrowseFilters
+  ): Promise<SourceSeries[]> {
     if (isTauri()) {
-      return await invoke<SourceSeries[]>("get_popular_source", { sourceId, page });
+      return await invoke<SourceSeries[]>("get_popular_source", {
+        sourceId,
+        page,
+        filters: filters || null,
+      });
     }
     return [];
   }
 
-  async function searchSource(sourceId: string, query: string, page = 1): Promise<SourceSeries[]> {
+  async function searchSource(
+    sourceId: string,
+    query: string,
+    page = 1,
+    filters?: BrowseFilters
+  ): Promise<SourceSeries[]> {
     if (isTauri()) {
       try {
-        return await invoke<SourceSeries[]>("search_source", { sourceId, query, page });
+        return await invoke<SourceSeries[]>("search_source", {
+          sourceId,
+          query,
+          page,
+          filters: filters || null,
+        });
       } catch {
-        // Fallback for older 2-arg signature
         return await invoke<SourceSeries[]>("search_source", { sourceId, query });
       }
     }

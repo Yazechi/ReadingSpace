@@ -1,4 +1,4 @@
-use crate::models::{ChapterContent, MediaType, SourceChapter, SourceSeries};
+use crate::models::{BrowseFilters, ChapterContent, MediaType, SourceChapter, SourceSeries};
 use crate::proxy::BROWSER_UA;
 use anyhow::{anyhow, Result};
 use scraper::{Html, Selector};
@@ -25,7 +25,46 @@ fn encode_query(s: &str) -> String {
         .collect()
 }
 
-fn parse_search_html(html: &str) -> Vec<SourceSeries> {
+fn append_filters(url: &mut String, filters: &BrowseFilters) {
+    if let Some(ref ct) = filters.comic_type.as_ref().filter(|s| !s.is_empty()) {
+        url.push_str("&included_type=");
+        url.push_str(&encode_query(ct));
+    }
+    if let Some(ref st) = filters.status.as_ref().filter(|s| !s.is_empty()) {
+        let mapped = match st.to_lowercase().as_str() {
+            "ongoing" => "Ongoing",
+            "completed" | "complete" => "Complete",
+            "hiatus" => "Hiatus",
+            "canceled" | "cancelled" => "Canceled",
+            _ => st.as_str(),
+        };
+        url.push_str("&included_status=");
+        url.push_str(&encode_query(mapped));
+    }
+    if let Some(ref g) = filters.genre.as_ref().filter(|s| !s.is_empty()) {
+        url.push_str("&included_tag=");
+        url.push_str(&encode_query(g));
+    }
+}
+
+fn map_sort(sort: Option<&str>, has_query: bool) -> &'static str {
+    match sort.unwrap_or("").to_lowercase().as_str() {
+        "latest" => "Latest Updates",
+        "newest" => "Recently Added",
+        "alphabet" => "Alphabet",
+        "popular" => "Popularity",
+        "best_match" => "Best Match",
+        _ => {
+            if has_query {
+                "Best Match"
+            } else {
+                "Popularity"
+            }
+        }
+    }
+}
+
+fn parse_search_html(html: &str, comic_type_hint: Option<&str>, status_hint: Option<&str>) -> Vec<SourceSeries> {
     let doc = Html::parse_document(html);
     let article_sel = Selector::parse("article.bg-base-300, article").unwrap();
     let link_sel = Selector::parse("a[href*='/series/']").unwrap();
@@ -78,6 +117,36 @@ fn parse_search_html(html: &str) -> Vec<SourceSeries> {
             })
             .unwrap_or_else(|| slug.replace('-', " "));
 
+        let full_text = art.text().collect::<String>().to_lowercase();
+        let detected_type = comic_type_hint
+            .filter(|s| !s.is_empty())
+            .map(String::from)
+            .or_else(|| {
+                if full_text.contains("manhwa") {
+                    Some("Manhwa".to_string())
+                } else if full_text.contains("manhua") {
+                    Some("Manhua".to_string())
+                } else if full_text.contains("manga") {
+                    Some("Manga".to_string())
+                } else {
+                    None
+                }
+            });
+        let detected_status = status_hint
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_lowercase())
+            .unwrap_or_else(|| {
+                if full_text.contains("complete") {
+                    "completed".to_string()
+                } else if full_text.contains("hiatus") {
+                    "hiatus".to_string()
+                } else if full_text.contains("canceled") || full_text.contains("cancelled") {
+                    "canceled".to_string()
+                } else {
+                    "ongoing".to_string()
+                }
+            });
+
         results.push(SourceSeries {
             external_id,
             source_id: "weebcentral".to_string(),
@@ -85,24 +154,30 @@ fn parse_search_html(html: &str) -> Vec<SourceSeries> {
             author: "WeebCentral".to_string(),
             cover_url,
             synopsis: String::new(),
-            status: "ongoing".to_string(),
+            status: detected_status,
             media_type: MediaType::Manga,
             tags: vec![],
             referer: Some(format!("{}/", BASE_URL)),
+            is_mtl: false,
+            comic_type: detected_type,
         });
-        if results.len() >= 24 {
+        if results.len() >= 32 {
             break;
         }
     }
     results
 }
 
-pub async fn get_popular(page: u32) -> Result<Vec<SourceSeries>> {
+pub async fn get_popular(page: u32, filters: Option<&BrowseFilters>) -> Result<Vec<SourceSeries>> {
+    let default_filters = BrowseFilters::default();
+    let f = filters.unwrap_or(&default_filters);
     let offset = (page.saturating_sub(1)) * 32;
-    let url = format!(
-        "{}/search/data?sort=Popularity&order=Descending&display_mode=Full+Display&offset={}",
-        BASE_URL, offset
+    let sort = encode_query(map_sort(f.sort.as_deref(), false));
+    let mut url = format!(
+        "{}/search/data?sort={}&order=Descending&display_mode=Full+Display&offset={}",
+        BASE_URL, sort, offset
     );
+    append_filters(&mut url, f);
     let html = client()?
         .get(&url)
         .header("Referer", format!("{}/", BASE_URL))
@@ -111,20 +186,25 @@ pub async fn get_popular(page: u32) -> Result<Vec<SourceSeries>> {
         .await?
         .text()
         .await?;
-    Ok(parse_search_html(&html))
+    Ok(parse_search_html(&html, f.comic_type.as_deref(), f.status.as_deref()))
 }
 
-pub async fn search(query: &str, page: u32) -> Result<Vec<SourceSeries>> {
+pub async fn search(query: &str, page: u32, filters: Option<&BrowseFilters>) -> Result<Vec<SourceSeries>> {
+    let default_filters = BrowseFilters::default();
+    let f = filters.unwrap_or(&default_filters);
     if query.trim().is_empty() {
-        return get_popular(page).await;
+        return get_popular(page, Some(f)).await;
     }
     let offset = (page.saturating_sub(1)) * 32;
-    let url = format!(
-        "{}/search/data?text={}&display_mode=Full+Display&offset={}",
+    let sort = encode_query(map_sort(f.sort.as_deref(), true));
+    let mut url = format!(
+        "{}/search/data?text={}&sort={}&display_mode=Full+Display&offset={}",
         BASE_URL,
         encode_query(query.trim()),
+        sort,
         offset
     );
+    append_filters(&mut url, f);
     let html = client()?
         .get(&url)
         .header("Referer", format!("{}/", BASE_URL))
@@ -133,7 +213,7 @@ pub async fn search(query: &str, page: u32) -> Result<Vec<SourceSeries>> {
         .await?
         .text()
         .await?;
-    Ok(parse_search_html(&html))
+    Ok(parse_search_html(&html, f.comic_type.as_deref(), f.status.as_deref()))
 }
 
 pub async fn get_details(external_id: &str) -> Result<SourceSeries> {
@@ -174,6 +254,8 @@ pub async fn get_details(external_id: &str) -> Result<SourceSeries> {
         media_type: MediaType::Manga,
         tags: vec![],
         referer: Some(format!("{}/", BASE_URL)),
+        is_mtl: false,
+        comic_type: None,
     })
 }
 
