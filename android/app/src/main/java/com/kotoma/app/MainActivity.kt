@@ -1,4 +1,4 @@
-package com.readingspace.app
+package com.kotoma.app
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -33,26 +33,31 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import coil.Coil
 import coil.ImageLoader
-import com.readingspace.app.data.ChapterProgress
-import com.readingspace.app.data.DownloadItem
-import com.readingspace.app.data.LocalStorage
-import com.readingspace.app.data.Series
-import com.readingspace.app.data.SourceChapter
-import com.readingspace.app.data.SourceHealth
-import com.readingspace.app.data.UpdateEntry
-import com.readingspace.app.data.downloadKey
-import com.readingspace.app.data.progressKey
-import com.readingspace.app.sources.SourceClient
-import com.readingspace.app.ui.components.HairlineDivider
-import com.readingspace.app.ui.screens.BrowseScreen
-import com.readingspace.app.ui.screens.LibraryScreen
-import com.readingspace.app.ui.screens.ReaderScreen
-import com.readingspace.app.ui.screens.SeriesDetailScreen
-import com.readingspace.app.ui.screens.SettingsAndStatsScreen
-import com.readingspace.app.ui.screens.UpdatesAndDownloadsScreen
-import com.readingspace.app.ui.theme.ReadingSpaceTheme
+import coil.disk.DiskCache
+import coil.memory.MemoryCache
+import com.kotoma.app.data.ChapterProgress
+import com.kotoma.app.data.DownloadItem
+import com.kotoma.app.data.LocalStorage
+import com.kotoma.app.data.Series
+import com.kotoma.app.data.SourceChapter
+import com.kotoma.app.data.SourceHealth
+import com.kotoma.app.data.UpdateEntry
+import com.kotoma.app.data.downloadKey
+import com.kotoma.app.data.progressKey
+import com.kotoma.app.sources.SourceClient
+import com.kotoma.app.ui.components.HairlineDivider
+import com.kotoma.app.ui.screens.BrowseScreen
+import com.kotoma.app.ui.screens.LibraryScreen
+import com.kotoma.app.ui.screens.ReaderScreen
+import com.kotoma.app.ui.screens.SeriesDetailScreen
+import com.kotoma.app.ui.screens.SettingsAndStatsScreen
+import com.kotoma.app.ui.screens.UpdatesAndDownloadsScreen
+import com.kotoma.app.ui.theme.KotomaTheme
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import okhttp3.ConnectionPool
 import okhttp3.OkHttpClient
+import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 private data class ReaderSession(
@@ -65,10 +70,13 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // Configure global Coil ImageLoader with realistic browser User-Agent
+        val storage = LocalStorage(this)
+
+        // Configure global Coil ImageLoader with disk/memory cache, pooling, and transient retry
         val imageOkHttp = OkHttpClient.Builder()
-            .connectTimeout(12, TimeUnit.SECONDS)
-            .readTimeout(15, TimeUnit.SECONDS)
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .connectionPool(ConnectionPool(12, 5, TimeUnit.MINUTES))
             .addInterceptor { chain ->
                 val original = chain.request()
                 val req = if (original.header("User-Agent") == null) {
@@ -78,23 +86,45 @@ class MainActivity : ComponentActivity() {
                 } else {
                     original
                 }
-                chain.proceed(req)
+                var response: okhttp3.Response? = null
+                var lastEx: IOException? = null
+                for (attempt in 0..1) {
+                    try {
+                        response = chain.proceed(req)
+                        if (response.isSuccessful || response.code !in listOf(429, 502, 503, 504)) {
+                            return@addInterceptor response
+                        }
+                        if (attempt == 0) response.close()
+                    } catch (e: IOException) {
+                        lastEx = e
+                    }
+                }
+                response ?: throw (lastEx ?: IOException("Image request failed"))
             }
             .build()
         Coil.setImageLoader(
             ImageLoader.Builder(this)
                 .okHttpClient(imageOkHttp)
+                .memoryCache {
+                    MemoryCache.Builder(this)
+                        .maxSizePercent(0.25)
+                        .build()
+                }
+                .diskCache {
+                    DiskCache.Builder()
+                        .directory(storage.imageCacheDir())
+                        .maxSizeBytes(120L * 1024L * 1024L)
+                        .build()
+                }
                 .crossfade(true)
                 .build()
         )
-
-        val storage = LocalStorage(this)
         setContent {
             val initialSettings = remember { storage.loadSettings() }
             var settings by remember { mutableStateOf(initialSettings) }
 
-            ReadingSpaceTheme(themeId = settings.theme) {
-                ReadingSpaceApp(
+            KotomaTheme(themeId = settings.theme) {
+                KotomaApp(
                     storage = storage,
                     settings = settings,
                     onUpdateSettings = { next ->
@@ -108,12 +138,12 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun ReadingSpaceApp(
+private fun KotomaApp(
     storage: LocalStorage,
-    settings: com.readingspace.app.data.SettingsData,
-    onUpdateSettings: (com.readingspace.app.data.SettingsData) -> Unit
+    settings: com.kotoma.app.data.SettingsData,
+    onUpdateSettings: (com.kotoma.app.data.SettingsData) -> Unit
 ) {
-    val p = ReadingSpaceTheme.palette
+    val p = KotomaTheme.palette
     val scope = rememberCoroutineScope()
 
     var tab by remember { mutableIntStateOf(0) } // 0=Library, 1=Updates/DL, 2=Browse, 3=Settings
@@ -129,13 +159,18 @@ private fun ReadingSpaceApp(
 
     var detailSeries by remember { mutableStateOf<Series?>(null) }
     var readerSession by remember { mutableStateOf<ReaderSession?>(null) }
+    var browseInitialQuery by remember { mutableStateOf("") }
 
     val libraryIds = remember(library.series) { library.series.map { it.id }.toSet() }
     val downloadMap = remember(downloads.items) { downloads.items.associateBy { it.id } }
 
-    fun saveLibraryState(next: com.readingspace.app.data.LibraryData) {
+    fun saveLibraryState(next: com.kotoma.app.data.LibraryData) {
         library = next
-        storage.saveLibrary(next)
+        val nextAch = storage.syncCollectionAchievements(achievements, next, downloads)
+        achievements = nextAch
+        scope.launch(Dispatchers.IO) {
+            storage.saveLibrary(next)
+        }
     }
 
     fun updateSeriesInLibrary(updated: Series) {
@@ -179,10 +214,12 @@ private fun ReadingSpaceApp(
         val nextHistory = (listOf(series.id) + progress.history.filterNot { it == series.id }).take(50)
         val nextProg = progress.copy(items = nextItems, history = nextHistory, updatedAt = System.currentTimeMillis())
         progress = nextProg
-        storage.saveProgress(nextProg)
+        scope.launch(Dispatchers.IO) {
+            storage.saveProgress(nextProg)
+        }
 
         if (chapterGain > 0 || pageGain > 0) {
-            achievements = storage.recordReadingActivity(achievements, chapterGain, pageGain)
+            achievements = storage.recordReadingActivity(achievements, chapterGain, pageGain, library, downloads)
         }
 
         if (chapterGain > 0 && series.id in libraryIds) {
@@ -250,6 +287,7 @@ private fun ReadingSpaceApp(
             val finalList = downloads.items.filterNot { it.id == id } + finished
             downloads = downloads.copy(items = finalList)
             storage.saveDownloads(downloads)
+            achievements = storage.syncCollectionAchievements(achievements, library, downloads)
             totalStorageBytes = storage.totalDownloadsSizeBytes()
         }
     }
@@ -370,6 +408,7 @@ private fun ReadingSpaceApp(
                     0 -> LibraryScreen(
                         library = library,
                         progress = progress,
+                        dataSaver = settings.dataSaver,
                         onOpenSeries = { detailSeries = it },
                         onResumeSeries = { s, prog ->
                             val ch = SourceChapter(
@@ -444,6 +483,9 @@ private fun ReadingSpaceApp(
                     2 -> BrowseScreen(
                         libraryIds = libraryIds,
                         sourceHealth = sourceHealth,
+                        dataSaver = settings.dataSaver,
+                        initialQuery = browseInitialQuery,
+                        onConsumedInitialQuery = { browseInitialQuery = "" },
                         onHealthUpdated = { h -> sourceHealth[h.sourceId] = h },
                         onSelectResult = { res ->
                             val id = "${res.sourceId}:${res.externalId}"
@@ -492,6 +534,7 @@ private fun ReadingSpaceApp(
                 allCollections = library.collections,
                 progress = progress,
                 downloads = downloadMap,
+                dataSaver = settings.dataSaver,
                 onBack = { detailSeries = null },
                 onAddToLibrary = { toAdd ->
                     if (toAdd.id !in libraryIds) {
@@ -514,7 +557,12 @@ private fun ReadingSpaceApp(
                     recordChapterProgress(s, ch, if (markRead) 1 else 0, 1, if (markRead) 1f else 0f, markRead)
                 },
                 onDownloadChapter = { s, ch -> startDownload(s, ch) },
-                onDeleteChapterDownload = { s, ch -> deleteDownload(s.id, ch.id) }
+                onDeleteChapterDownload = { s, ch -> deleteDownload(s.id, ch.id) },
+                onSearchElsewhere = { title ->
+                    detailSeries = null
+                    browseInitialQuery = title
+                    tab = 2
+                }
             )
         }
 

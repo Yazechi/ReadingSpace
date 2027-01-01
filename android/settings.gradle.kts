@@ -12,5 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "ReadingSpace"
+rootProject.name = "Kotoma"
 include(":app")

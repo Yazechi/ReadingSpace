@@ -1,16 +1,18 @@
-package com.readingspace.app.sources
+package com.kotoma.app.sources
 
 import android.content.Context
 import coil.request.ImageRequest
-import com.readingspace.app.data.BrowseFilters
-import com.readingspace.app.data.ChapterContent
-import com.readingspace.app.data.LocalStorage
-import com.readingspace.app.data.SourceChapter
-import com.readingspace.app.data.SourceHealth
-import com.readingspace.app.data.SourceInfo
-import com.readingspace.app.data.SourceSeries
+import coil.size.Precision
+import com.kotoma.app.data.BrowseFilters
+import com.kotoma.app.data.ChapterContent
+import com.kotoma.app.data.LocalStorage
+import com.kotoma.app.data.SourceChapter
+import com.kotoma.app.data.SourceHealth
+import com.kotoma.app.data.SourceInfo
+import com.kotoma.app.data.SourceSeries
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.ConnectionPool
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
@@ -34,11 +36,72 @@ object SourceClient {
 
     private val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(12, TimeUnit.SECONDS)
+        .readTimeout(20, TimeUnit.SECONDS)
         .writeTimeout(12, TimeUnit.SECONDS)
+        .connectionPool(ConnectionPool(12, 5, TimeUnit.MINUTES))
         .followRedirects(true)
         .followSslRedirects(true)
         .build()
+
+    private val bookTextCache: MutableMap<String, String> = LinkedHashMap()
+
+    private fun readBoundedBody(resp: okhttp3.Response, maxBytes: Int = 4_000_000): String {
+        val body = resp.body ?: return ""
+        return body.byteStream().use { stream ->
+            val out = java.io.ByteArrayOutputStream()
+            val buf = ByteArray(16 * 1024)
+            var total = 0
+            while (total < maxBytes) {
+                val read = stream.read(buf, 0, minOf(buf.size, maxBytes - total))
+                if (read <= 0) break
+                out.write(buf, 0, read)
+                total += read
+            }
+            out.toString(Charsets.UTF_8.name())
+        }
+    }
+
+    private fun cacheBookText(key: String, text: String) {
+        synchronized(bookTextCache) {
+            if (bookTextCache.size >= 4) {
+                val first = bookTextCache.keys.firstOrNull()
+                if (first != null) bookTextCache.remove(first)
+            }
+            bookTextCache[key] = text
+        }
+    }
+
+    private fun getCachedBookText(key: String): String? =
+        synchronized(bookTextCache) { bookTextCache[key] }
+
+    private fun safeParagraphs(raw: String, maxParaLen: Int = 950): String {
+        val lines = raw.replace("\r\n", "\n")
+            .split(Regex("\n\\s*\n|\n"))
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+        val result = mutableListOf<String>()
+        for (line in lines) {
+            if (line.length <= maxParaLen) {
+                result.add(line)
+            } else {
+                var idx = 0
+                while (idx < line.length) {
+                    var end = (idx + maxParaLen).coerceAtMost(line.length)
+                    if (end < line.length) {
+                        val splitAt = line.lastIndexOf('.', end)
+                            .takeIf { it > idx + maxParaLen / 2 }
+                            ?: line.lastIndexOf(' ', end).takeIf { it > idx + maxParaLen / 2 }
+                            ?: end
+                        end = if (splitAt < line.length && (line[splitAt] == '.' || line[splitAt] == ' ')) splitAt + 1 else splitAt
+                    }
+                    val piece = line.substring(idx, end).trim()
+                    if (piece.isNotBlank()) result.add(piece)
+                    idx = end
+                }
+            }
+        }
+        return result.joinToString("\n\n")
+    }
 
     private val sources: List<SourceInfo> = listOf(
         SourceInfo(
@@ -61,6 +124,24 @@ object SourceClient {
             notes = "Verified fallback manga source"
         ),
         SourceInfo(
+            id = "mangapill",
+            name = "MangaPill",
+            mediaType = "manga",
+            baseUrl = "https://mangapill.com",
+            referer = "https://mangapill.com/",
+            language = "EN",
+            notes = "Fast HTML manga and manhwa source"
+        ),
+        SourceInfo(
+            id = "mangahook",
+            name = "MangaHook",
+            mediaType = "manga",
+            baseUrl = "https://www.natomanga.com",
+            referer = "https://www.natomanga.com/",
+            language = "EN",
+            notes = "Natomanga / Mangakakalot fallback"
+        ),
+        SourceInfo(
             id = "novelbuddy",
             name = "NovelBuddy",
             mediaType = "novel",
@@ -69,6 +150,15 @@ object SourceClient {
             language = "EN",
             notes = "Verified English web/light novels",
             isDefault = true
+        ),
+        SourceInfo(
+            id = "freewebnovel",
+            name = "FreeWebNovel",
+            mediaType = "novel",
+            baseUrl = "https://freewebnovel.com",
+            referer = "https://freewebnovel.com/",
+            language = "EN",
+            notes = "Large English light and web novel library"
         ),
         SourceInfo(
             id = "gutendex",
@@ -128,24 +218,39 @@ object SourceClient {
         context: Context,
         url: String,
         referer: String = "",
-        sourceId: String = ""
+        sourceId: String = "",
+        dataSaver: Boolean = false,
+        maxWidth: Int = 1080,
+        maxHeight: Int = 1920
     ): ImageRequest {
         val builder = ImageRequest.Builder(context)
             .crossfade(true)
+            .allowRgb565(dataSaver)
+            .precision(if (dataSaver) Precision.INEXACT else Precision.AUTOMATIC)
+
+        if (dataSaver) {
+            builder.size(maxWidth.coerceIn(240, 960), maxHeight.coerceIn(320, 1440))
+        }
 
         if (url.startsWith("/") || url.startsWith("file://")) {
             val file = File(url.removePrefix("file://"))
             return builder.data(file).build()
         }
 
+        val lower = url.lowercase()
         val resolvedReferer = when {
             referer.isNotBlank() -> referer
-            url.contains("compsci88.com") || url.contains("weebcentral.com") -> "https://weebcentral.com/"
-            url.contains("mangakatana.com") -> "https://mangakatana.com/"
-            url.contains("novelbuddy.me") -> "https://novelbuddy.me/"
-            url.contains("mangadex.org") -> "https://mangadex.org/"
-            url.contains("standardebooks.org") -> "https://standardebooks.org/"
-            url.contains("royalroad") -> "https://www.royalroad.com/"
+            lower.contains("compsci88.com") || lower.contains("planeptune.us") ||
+                lower.contains("lowee.us") || lower.contains("leanbox.us") ||
+                lower.contains("weebcentral.com") -> "https://weebcentral.com/"
+            lower.contains("mangakatana.com") || lower.contains("mkatana") -> "https://mangakatana.com/"
+            lower.contains("readdetectiveconan.com") || lower.contains("mangapill.com") -> "https://mangapill.com/"
+            lower.contains("mkklcdn") || lower.contains("natomanga") || lower.contains("mangakakalot") -> "https://www.natomanga.com/"
+            lower.contains("novelbuddy.me") -> "https://novelbuddy.me/"
+            lower.contains("freewebnovel.com") -> "https://freewebnovel.com/"
+            lower.contains("mangadex.org") || lower.contains("mangadex.network") -> "https://mangadex.org/"
+            lower.contains("standardebooks.org") -> "https://standardebooks.org/"
+            lower.contains("royalroad") -> "https://www.royalroad.com/"
             sourceId.isNotBlank() -> refererForSource(sourceId)
             else -> ""
         }
@@ -177,7 +282,7 @@ object SourceClient {
 
         return try {
             client.newCall(reqBuilder.build()).execute().use { resp ->
-                val body = resp.body?.string().orEmpty()
+                val body = readBoundedBody(resp)
                 val code = resp.code
                 if (code == 403 || code == 503) {
                     val isCf = body.contains("cloudflare", ignoreCase = true) ||
@@ -221,7 +326,10 @@ object SourceClient {
         val probeUrl = when (sourceId) {
             "weebcentral" -> "https://weebcentral.com/hot-updates"
             "mangakatana" -> "https://mangakatana.com/"
+            "mangapill" -> "https://mangapill.com/"
+            "mangahook" -> "https://www.natomanga.com/"
             "novelbuddy" -> "https://novelbuddy.me/popular"
+            "freewebnovel" -> "https://freewebnovel.com/"
             "gutendex" -> "https://gutendex.com/books/?page=1"
             "syosetu" -> "https://api.syosetu.com/novelapi/api/?out=json&lim=1"
             "standardebooks" -> "https://standardebooks.org/ebooks"
@@ -258,13 +366,16 @@ object SourceClient {
         withContext(Dispatchers.IO) {
             runCatching {
                 when (sourceId) {
-                    "weebcentral" -> searchWeebCentral("", filters)
-                    "mangakatana" -> popularMangaKatana(page)
+                    "weebcentral" -> searchWeebCentral("", filters, page)
+                    "mangakatana" -> popularMangaKatana(page, filters)
+                    "mangapill" -> searchMangaPill("", page, filters)
+                    "mangahook" -> searchMangaHook("", page)
                     "novelbuddy" -> searchNovelBuddy("", page, filters)
+                    "freewebnovel" -> popularFreeWebNovel(page, filters)
                     "gutendex" -> searchGutendex("", page)
                     "syosetu" -> searchSyosetu("", page)
                     "standardebooks" -> searchStandardEbooks("", page)
-                    "mangadex" -> popularMangaDex(page)
+                    "mangadex" -> popularMangaDex(page, filters)
                     "royalroad" -> popularRoyalRoad(page)
                     else -> throw SourceException("Unsupported source: $sourceId")
                 }
@@ -281,13 +392,16 @@ object SourceClient {
             if (query.isBlank()) return@withContext getPopular(sourceId, page, filters)
             runCatching {
                 when (sourceId) {
-                    "weebcentral" -> searchWeebCentral(query, filters)
-                    "mangakatana" -> searchMangaKatana(query, page)
+                    "weebcentral" -> searchWeebCentral(query, filters, page)
+                    "mangakatana" -> searchMangaKatana(query, page, filters)
+                    "mangapill" -> searchMangaPill(query, page, filters)
+                    "mangahook" -> searchMangaHook(query, page)
                     "novelbuddy" -> searchNovelBuddy(query, page, filters)
+                    "freewebnovel" -> searchFreeWebNovel(query, page, filters)
                     "gutendex" -> searchGutendex(query, page)
                     "syosetu" -> searchSyosetu(query, page)
                     "standardebooks" -> searchStandardEbooks(query, page)
-                    "mangadex" -> searchMangaDex(query, page)
+                    "mangadex" -> searchMangaDex(query, page, filters)
                     "royalroad" -> searchRoyalRoad(query, page)
                     else -> throw SourceException("Unsupported source: $sourceId")
                 }
@@ -299,7 +413,9 @@ object SourceClient {
             when (series.sourceId) {
                 "weebcentral" -> enrichWeebCentral(series)
                 "mangakatana" -> enrichMangaKatana(series)
+                "mangapill" -> enrichMangaPill(series)
                 "novelbuddy" -> enrichNovelBuddy(series)
+                "freewebnovel" -> enrichFreeWebNovel(series)
                 "standardebooks" -> enrichStandardEbooks(series)
                 else -> series
             }
@@ -312,7 +428,10 @@ object SourceClient {
                 when (sourceId) {
                     "weebcentral" -> chaptersWeebCentral(externalId)
                     "mangakatana" -> chaptersMangaKatana(externalId)
+                    "mangapill" -> chaptersMangaPill(externalId)
+                    "mangahook" -> chaptersMangaHook(externalId)
                     "novelbuddy" -> chaptersNovelBuddy(externalId)
+                    "freewebnovel" -> chaptersFreeWebNovel(externalId)
                     "gutendex" -> chaptersGutendex(externalId)
                     "syosetu" -> chaptersSyosetu(externalId)
                     "standardebooks" -> chaptersStandardEbooks(externalId)
@@ -332,7 +451,10 @@ object SourceClient {
             when (sourceId) {
                 "weebcentral" -> contentWeebCentral(chapterId)
                 "mangakatana" -> contentMangaKatana(chapterId)
+                "mangapill" -> contentMangaPill(chapterId)
+                "mangahook" -> contentMangaHook(chapterId)
                 "novelbuddy" -> contentNovelBuddy(chapterId)
+                "freewebnovel" -> contentFreeWebNovel(chapterId)
                 "gutendex" -> contentGutendex(chapterId)
                 "syosetu" -> contentSyosetu(chapterId)
                 "standardebooks" -> contentStandardEbooks(chapterId)
@@ -451,14 +573,19 @@ object SourceClient {
         return if (results.isNotEmpty()) results.take(30) else searchWeebCentral("one")
     }
 
-    private fun searchWeebCentral(query: String, filters: BrowseFilters = BrowseFilters()): List<SourceSeries> {
+    private fun searchWeebCentral(
+        query: String,
+        filters: BrowseFilters = BrowseFilters(),
+        page: Int = 1
+    ): List<SourceSeries> {
         val sortParam = when (filters.sort.lowercase()) {
             "latest" -> "Latest Updates"
             "newest" -> "Recently Added"
             "alphabet" -> "Alphabet"
             else -> if (query.isBlank()) "Popularity" else "Best Match"
         }
-        val params = StringBuilder("https://weebcentral.com/search/data?display_mode=Full+Display")
+        val offset = (page.coerceAtLeast(1) - 1) * 32
+        val params = StringBuilder("https://weebcentral.com/search/data?display_mode=Full+Display&offset=$offset")
         params.append("&sort=").append(URLEncoder.encode(sortParam, "UTF-8"))
         if (query.isBlank()) params.append("&order=Descending")
         else params.append("&text=").append(URLEncoder.encode(query.trim(), "UTF-8"))
@@ -597,17 +724,23 @@ object SourceClient {
 
     // ==================== 2. MANGAKATANA (MANGA, VERIFIED) ====================
 
-    private fun popularMangaKatana(page: Int): List<SourceSeries> {
+    private fun popularMangaKatana(page: Int, filters: BrowseFilters = BrowseFilters()): List<SourceSeries> {
         val p = page.coerceAtLeast(1)
-        val (_, html) = executeGet(
-            "https://mangakatana.com/manga/page/$p?filter=1&include_mode=and&chapters=1&order=latest",
-            "https://mangakatana.com/",
-            "MangaKatana"
-        )
-        return parseMangaKatanaList(html)
+        val url = if (filters.genre.isNotBlank()) {
+            val slug = filters.genre.trim().lowercase().replace(' ', '-')
+            if (p > 1) "https://mangakatana.com/genre/$slug/page/$p" else "https://mangakatana.com/genre/$slug"
+        } else {
+            "https://mangakatana.com/manga/page/$p?filter=1&include_mode=and&chapters=1&order=latest"
+        }
+        val (_, html) = executeGet(url, "https://mangakatana.com/", "MangaKatana")
+        val list = parseMangaKatanaList(html)
+        return if (filters.status.isNotBlank()) {
+            val target = if (filters.status.equals("complete", true)) "completed" else filters.status.lowercase()
+            list.filter { it.status.lowercase().contains(target) }
+        } else list
     }
 
-    private fun searchMangaKatana(query: String, page: Int): List<SourceSeries> {
+    private fun searchMangaKatana(query: String, page: Int, filters: BrowseFilters = BrowseFilters()): List<SourceSeries> {
         val q = URLEncoder.encode(query.trim(), "UTF-8")
         val url = if (page <= 1) {
             "https://mangakatana.com/?search=$q&search_by=book_name"
@@ -883,7 +1016,11 @@ object SourceClient {
         val text = if (raw.isBlank()) {
             "Unable to extract chapter text from NovelBuddy."
         } else {
-            Jsoup.parse(raw).text().replace(Regex("\\s{2,}"), "\n\n").trim()
+            val doc = Jsoup.parse(raw)
+            doc.select("script, style, iframe, nav").remove()
+            val paras = doc.select("p").map { it.text().trim() }.filter { it.isNotBlank() }
+            val joined = if (paras.isNotEmpty()) paras.joinToString("\n\n") else doc.text().trim()
+            safeParagraphs(joined)
         }
         return ChapterContent(mediaType = "novel", htmlContent = text)
     }
@@ -965,21 +1102,29 @@ object SourceClient {
     private fun contentGutendex(chapterId: String): ChapterContent {
         val parts = chapterId.split("|", limit = 3)
         if (parts.size < 3) throw SourceException("Invalid Gutendex chapter id.")
+        val bookId = parts[0]
         val partNum = parts[1].toIntOrNull()?.coerceIn(1, 8) ?: 1
         val textUrl = java.net.URLDecoder.decode(parts[2], "UTF-8")
-        val (_, raw) = executeGet(textUrl, "https://gutendex.com/", "Gutendex")
-        val clean = if (textUrl.endsWith(".htm") || textUrl.endsWith(".html") || raw.contains("<html", ignoreCase = true)) {
-            Jsoup.parse(raw).body().select("p").joinToString("\n\n") { it.text().trim() }
-        } else {
-            raw.substringAfter("*** START OF", raw).substringAfter("***", raw)
-                .substringBefore("*** END OF")
-                .replace("\r\n", "\n")
-                .trim()
+        val clean = getCachedBookText("gutendex:$bookId") ?: run {
+            val (_, raw) = executeGet(textUrl, "https://gutendex.com/", "Gutendex")
+            val parsed = if (textUrl.endsWith(".htm") || textUrl.endsWith(".html") || raw.contains("<html", ignoreCase = true)) {
+                val doc = Jsoup.parse(raw)
+                doc.select("script, style, svg, nav").remove()
+                doc.select("p").map { it.text().trim() }.filter { it.isNotBlank() }.joinToString("\n\n")
+                    .ifBlank { doc.body().text().trim() }
+            } else {
+                raw.substringAfter("*** START OF", raw).substringAfter("***", raw)
+                    .substringBefore("*** END OF")
+                    .replace("\r\n", "\n")
+                    .trim()
+            }
+            cacheBookText("gutendex:$bookId", parsed)
+            parsed
         }
         val chunkSize = (clean.length / 8).coerceAtLeast(1)
         val start = (partNum - 1) * chunkSize
         val end = if (partNum == 8) clean.length else (partNum * chunkSize).coerceAtMost(clean.length)
-        val slice = if (start < clean.length) clean.substring(start, end).trim() else ""
+        val slice = if (start < clean.length) safeParagraphs(clean.substring(start, end).trim()) else ""
         return ChapterContent(mediaType = "novel", htmlContent = slice.ifBlank { "End of book." })
     }
 
@@ -1128,57 +1273,81 @@ object SourceClient {
 
     private fun chaptersStandardEbooks(externalId: String): List<SourceChapter> {
         val path = externalId.trimStart('/')
-        return listOf(
+        return (1..8).map { part ->
             SourceChapter(
-                id = path,
-                number = "1",
-                title = "Read Single-Page Edition",
+                id = "$path|$part",
+                number = part.toString(),
+                title = "Part $part of 8",
                 publishedAt = "Public Domain",
                 scanlator = "Standard Ebooks",
                 externalUrl = "https://standardebooks.org/$path/text/single-page"
             )
-        )
+        }
     }
 
     private fun contentStandardEbooks(chapterId: String): ChapterContent {
-        val path = chapterId.trimStart('/')
-        val (_, html) = executeGet(
-            "https://standardebooks.org/$path/text/single-page",
-            "https://standardebooks.org/$path",
-            "Standard Ebooks"
-        )
-        val doc = Jsoup.parse(html, "https://standardebooks.org")
-        val paras = doc.select("section p, article p, main p")
-            .map { it.text().trim() }
-            .filter { it.isNotBlank() }
-            .take(400)
+        val path = chapterId.substringBefore("|").trimStart('/')
+        val part = chapterId.substringAfter("|", "1").toIntOrNull()?.coerceIn(1, 8) ?: 1
+        val joined = getCachedBookText("se:$path") ?: run {
+            val (_, html) = executeGet(
+                "https://standardebooks.org/$path/text/single-page",
+                "https://standardebooks.org/$path",
+                "Standard Ebooks"
+            )
+            val doc = Jsoup.parse(html, "https://standardebooks.org")
+            doc.select("script, style, svg, nav, header, footer").remove()
+            val paras = doc.select("section p, article p, main p")
+                .map { it.text().trim() }
+                .filter { it.isNotBlank() }
+                .joinToString("\n\n")
+            cacheBookText("se:$path", paras)
+            paras
+        }
+        val chunkSize = (joined.length / 8).coerceAtLeast(1)
+        val start = (part - 1) * chunkSize
+        val end = if (part == 8) joined.length else (part * chunkSize).coerceAtMost(joined.length)
+        val slice = if (start < joined.length) safeParagraphs(joined.substring(start, end).trim()) else ""
         return ChapterContent(
             mediaType = "novel",
-            htmlContent = if (paras.isNotEmpty()) paras.joinToString("\n\n") else "Unable to parse edition text."
+            htmlContent = slice.ifBlank { "Unable to parse edition text." }
         )
     }
 
     // ==================== 7. MANGADEX (OPTIONAL, ISP/SSL DIAGNOSTICS) ====================
 
-    private fun popularMangaDex(page: Int): List<SourceSeries> {
+    private fun popularMangaDex(page: Int, filters: BrowseFilters = BrowseFilters()): List<SourceSeries> {
         val offset = (page.coerceAtLeast(1) - 1) * 20
-        val (_, body) = executeGet(
-            "https://api.mangadex.org/manga?limit=20&offset=$offset&order[followedCount]=desc&includes[]=cover_art&contentRating[]=safe&contentRating[]=suggestive",
-            "https://mangadex.org/",
-            "MangaDex"
+        val url = StringBuilder(
+            "https://api.mangadex.org/manga?limit=20&offset=$offset&order[followedCount]=desc&includes[]=cover_art&contentRating[]=safe&contentRating[]=suggestive"
         )
+        appendMangaDexFilters(url, filters)
+        val (_, body) = executeGet(url.toString(), "https://mangadex.org/", "MangaDex")
         return parseMangaDexList(body)
     }
 
-    private fun searchMangaDex(query: String, page: Int): List<SourceSeries> {
+    private fun searchMangaDex(query: String, page: Int, filters: BrowseFilters = BrowseFilters()): List<SourceSeries> {
         val q = URLEncoder.encode(query.trim(), "UTF-8")
         val offset = (page.coerceAtLeast(1) - 1) * 20
-        val (_, body) = executeGet(
-            "https://api.mangadex.org/manga?title=$q&limit=20&offset=$offset&includes[]=cover_art",
-            "https://mangadex.org/",
-            "MangaDex"
-        )
+        val url = StringBuilder("https://api.mangadex.org/manga?title=$q&limit=20&offset=$offset&includes[]=cover_art")
+        appendMangaDexFilters(url, filters)
+        val (_, body) = executeGet(url.toString(), "https://mangadex.org/", "MangaDex")
         return parseMangaDexList(body)
+    }
+
+    private fun appendMangaDexFilters(url: StringBuilder, filters: BrowseFilters) {
+        when (filters.comicType.lowercase()) {
+            "manga" -> url.append("&originalLanguage[]=ja")
+            "manhwa" -> url.append("&originalLanguage[]=ko")
+            "manhua" -> url.append("&originalLanguage[]=zh&originalLanguage[]=zh-hk")
+        }
+        if (filters.status.isNotBlank()) {
+            val st = when (filters.status.lowercase()) {
+                "complete", "completed" -> "completed"
+                "canceled", "cancelled" -> "cancelled"
+                else -> filters.status.lowercase()
+            }
+            url.append("&status[]=").append(st)
+        }
     }
 
     private fun parseMangaDexList(body: String): List<SourceSeries> {
@@ -1328,6 +1497,227 @@ object SourceClient {
             ?.select("p")?.joinToString("\n\n") { it.text().trim() }
             .orEmpty().ifBlank { "Unable to parse chapter." }
         return ChapterContent(mediaType = "novel", htmlContent = text)
+    }
+
+    // ==================== 9. MANGAPILL (MANGA/MANHWA) ====================
+
+    private fun searchMangaPill(query: String, page: Int, filters: BrowseFilters = BrowseFilters()): List<SourceSeries> {
+        val q = URLEncoder.encode(query.trim(), "UTF-8")
+        val url = StringBuilder("https://mangapill.com/search?q=$q&page=${page.coerceAtLeast(1)}")
+        if (filters.comicType.isNotBlank()) {
+            url.append("&type=").append(URLEncoder.encode(filters.comicType.lowercase(), "UTF-8"))
+        }
+        if (filters.status.isNotBlank()) {
+            val mapped = when (filters.status.lowercase()) {
+                "ongoing" -> "publishing"
+                "completed", "complete" -> "finished"
+                "hiatus" -> "on+hiatus"
+                "canceled", "cancelled" -> "discontinued"
+                else -> ""
+            }
+            if (mapped.isNotBlank()) url.append("&status=").append(mapped)
+        }
+        if (filters.genre.isNotBlank()) {
+            url.append("&genre=").append(URLEncoder.encode(filters.genre, "UTF-8"))
+        }
+        val (_, html) = executeGet(url.toString(), "https://mangapill.com/", "MangaPill")
+        val doc = Jsoup.parse(html, "https://mangapill.com")
+        val seen = HashSet<String>()
+        val results = mutableListOf<SourceSeries>()
+        for (card in doc.select("div.grid > div, div.my-3 > div")) {
+            val link = card.selectFirst("a[href^=\"/manga/\"]") ?: continue
+            val ext = link.attr("href").trimStart('/')
+            if (ext.isBlank() || !seen.add(ext)) continue
+            val img = card.selectFirst("img")
+            val cover = img?.attr("data-src").orEmpty().ifBlank { img?.attr("src").orEmpty() }
+            val title = card.selectFirst("div.font-black, div.leading-tight, div.text-secondary")?.text()?.trim()
+                ?.ifBlank { img?.attr("alt")?.trim() }
+                .orEmpty().ifBlank { ext.substringAfterLast('/').replace('-', ' ') }
+            results.add(
+                SourceSeries(
+                    externalId = ext,
+                    sourceId = "mangapill",
+                    title = title,
+                    author = "MangaPill",
+                    coverUrl = normalizeUrl("https://mangapill.com", cover),
+                    status = "ongoing",
+                    mediaType = "manga"
+                )
+            )
+        }
+        return results.take(36)
+    }
+
+    private fun enrichMangaPill(series: SourceSeries): SourceSeries {
+        val (_, html) = executeGet("https://mangapill.com/${series.externalId.trimStart('/')}", "https://mangapill.com/", "MangaPill")
+        val doc = Jsoup.parse(html, "https://mangapill.com")
+        val synopsis = doc.select("p.text-sm").map { it.text().trim() }.firstOrNull { it.length > 30 }.orEmpty()
+        val tags = doc.select("a[href*=\"genre=\"]").map { it.text().trim() }.filter { it.isNotBlank() }.distinct().take(8)
+        return series.copy(synopsis = synopsis.ifBlank { series.synopsis }, tags = tags.ifEmpty { series.tags })
+    }
+
+    private fun chaptersMangaPill(externalId: String): List<SourceChapter> {
+        val (_, html) = executeGet("https://mangapill.com/${externalId.trimStart('/')}", "https://mangapill.com/", "MangaPill")
+        val doc = Jsoup.parse(html, "https://mangapill.com")
+        val seen = HashSet<String>()
+        return doc.select("#chapters a[href^=\"/chapters/\"], a[href^=\"/chapters/\"]").mapNotNull { a ->
+            val href = a.attr("href").trimStart('/')
+            if (href.isBlank() || !seen.add(href)) return@mapNotNull null
+            val title = a.text().trim()
+            val num = Regex("(\\d+(?:\\.\\d+)?)").find(title)?.groupValues?.get(1) ?: "${seen.size}"
+            SourceChapter(id = href, number = num, title = title, scanlator = "MangaPill")
+        }
+    }
+
+    private fun contentMangaPill(chapterId: String): ChapterContent {
+        val (_, html) = executeGet("https://mangapill.com/${chapterId.trimStart('/')}", "https://mangapill.com/", "MangaPill")
+        val doc = Jsoup.parse(html, "https://mangapill.com")
+        val pages = doc.select("chapter-page img, picture img, img.js-page").mapNotNull { img ->
+            val src = img.attr("data-src").ifBlank { img.attr("src") }.trim()
+            if (src.startsWith("http")) src else null
+        }.distinct()
+        return ChapterContent(mediaType = "manga", pages = pages)
+    }
+
+    // ==================== 10. MANGAHOOK / NATOMANGA ====================
+
+    private fun searchMangaHook(query: String, page: Int): List<SourceSeries> {
+        val q = query.trim().replace(' ', '_')
+        val url = if (q.isBlank()) "https://www.natomanga.com/genre/all" else "https://www.natomanga.com/search/story/${URLEncoder.encode(q, "UTF-8")}"
+        val (_, html) = executeGet(url, "https://www.natomanga.com/", "MangaHook")
+        val doc = Jsoup.parse(html, "https://www.natomanga.com")
+        return doc.select(".story_item, .list-truyen-item-wrap").take(24).mapNotNull { el ->
+            val link = el.selectFirst(".story_name a, h3 a") ?: return@mapNotNull null
+            val ext = normalizeUrl("https://www.natomanga.com", link.attr("href"))
+                .substringAfter("natomanga.com/").trim('/')
+            val cover = el.selectFirst("img")?.attr("src").orEmpty()
+            SourceSeries(
+                externalId = ext,
+                sourceId = "mangahook",
+                title = link.text().trim(),
+                author = "MangaHook",
+                coverUrl = cover,
+                mediaType = "manga"
+            )
+        }
+    }
+
+    private fun chaptersMangaHook(externalId: String): List<SourceChapter> {
+        val url = if (externalId.startsWith("http")) externalId else "https://www.natomanga.com/${externalId.trimStart('/')}"
+        val (_, html) = executeGet(url, "https://www.natomanga.com/", "MangaHook")
+        val doc = Jsoup.parse(html, "https://www.natomanga.com")
+        return doc.select(".chapter-list .row a, .row-content-chapter a").mapIndexed { idx, a ->
+            SourceChapter(
+                id = a.attr("href"),
+                number = "${idx + 1}",
+                title = a.text().trim(),
+                scanlator = "MangaHook"
+            )
+        }
+    }
+
+    private fun contentMangaHook(chapterId: String): ChapterContent {
+        val url = if (chapterId.startsWith("http")) chapterId else "https://www.natomanga.com/${chapterId.trimStart('/')}"
+        val (_, html) = executeGet(url, "https://www.natomanga.com/", "MangaHook")
+        val doc = Jsoup.parse(html, "https://www.natomanga.com")
+        val pages = doc.select(".vung-doc img, .container-chapter-reader img").mapNotNull { img ->
+            val src = img.attr("data-src").ifBlank { img.attr("src") }.trim()
+            if (src.startsWith("http")) src else null
+        }.distinct()
+        return ChapterContent(mediaType = "manga", pages = pages)
+    }
+
+    // ==================== 11. FREEWEBNOVEL (ENGLISH LIGHT/WEB NOVELS) ====================
+
+    private fun popularFreeWebNovel(page: Int, filters: BrowseFilters = BrowseFilters()): List<SourceSeries> {
+        val p = page.coerceAtLeast(1)
+        val url = when {
+            filters.genre.isNotBlank() -> "https://freewebnovel.com/genre/${filters.genre.trim().lowercase().replace(' ', '-')}/$p"
+            filters.sort == "latest" -> "https://freewebnovel.com/sort/latest-release/$p"
+            else -> "https://freewebnovel.com/sort/most-popular/$p"
+        }
+        val (_, html) = executeGet(url, "https://freewebnovel.com/", "FreeWebNovel")
+        return parseFreeWebNovelList(html, filters)
+    }
+
+    private fun searchFreeWebNovel(query: String, page: Int, filters: BrowseFilters = BrowseFilters()): List<SourceSeries> {
+        if (query.isBlank()) return popularFreeWebNovel(page, filters)
+        val body = okhttp3.FormBody.Builder().add("searchkey", query.trim()).build()
+        val req = Request.Builder()
+            .url("https://freewebnovel.com/search")
+            .header("User-Agent", USER_AGENT)
+            .header("Referer", "https://freewebnovel.com/")
+            .post(body)
+            .build()
+        client.newCall(req).execute().use { resp ->
+            val html = readBoundedBody(resp)
+            if (resp.code == 403 || resp.code == 503 || html.contains("Just a moment...", true)) {
+                throw SourceException("FreeWebNovel is protected by Cloudflare (${resp.code}). Use NovelBuddy or Gutendex.")
+            }
+            return parseFreeWebNovelList(html, filters)
+        }
+    }
+
+    private fun parseFreeWebNovelList(html: String, filters: BrowseFilters): List<SourceSeries> {
+        val doc = Jsoup.parse(html, "https://freewebnovel.com")
+        val seen = HashSet<String>()
+        return doc.select(".li-row, .list-novel .row").mapNotNull { row ->
+            val link = row.selectFirst("h3.tit a, .novel-title a, a[href^=\"/novel/\"]") ?: return@mapNotNull null
+            val ext = normalizeUrl("https://freewebnovel.com", link.attr("href"))
+                .substringAfter("freewebnovel.com/").trim('/').removeSuffix(".html")
+            if (ext.isBlank() || !seen.add(ext)) return@mapNotNull null
+            val title = link.attr("title").ifBlank { link.text() }.trim()
+            val rawCover = row.selectFirst("img")?.let { it.attr("data-src").ifBlank { it.attr("src") } }.orEmpty()
+            val status = if (row.text().contains("completed", true) || row.text().contains("full", true)) "completed" else "ongoing"
+            if (filters.status.isNotBlank()) {
+                val target = if (filters.status.equals("complete", true)) "completed" else filters.status.lowercase()
+                if (!status.contains(target)) return@mapNotNull null
+            }
+            SourceSeries(
+                externalId = ext,
+                sourceId = "freewebnovel",
+                title = title,
+                author = "FreeWebNovel",
+                coverUrl = normalizeUrl("https://freewebnovel.com", rawCover),
+                status = status,
+                mediaType = "novel"
+            )
+        }.take(24)
+    }
+
+    private fun enrichFreeWebNovel(series: SourceSeries): SourceSeries {
+        val slug = series.externalId.trim('/').removeSuffix(".html")
+        val (_, html) = executeGet("https://freewebnovel.com/$slug.html", "https://freewebnovel.com/", "FreeWebNovel")
+        val doc = Jsoup.parse(html, "https://freewebnovel.com")
+        val synopsis = doc.select(".inner p").map { it.text().trim() }.filter { it.isNotBlank() }.joinToString("\n\n")
+        val author = doc.selectFirst("a[href*=\"/author/\"]")?.text()?.trim().orEmpty().ifBlank { series.author }
+        val tags = doc.select("a[href*=\"/genre/\"]").map { it.text().trim() }.filter { it.isNotBlank() }.distinct().take(8)
+        return series.copy(author = author, synopsis = synopsis.ifBlank { series.synopsis }, tags = tags.ifEmpty { series.tags })
+    }
+
+    private fun chaptersFreeWebNovel(externalId: String): List<SourceChapter> {
+        val slug = externalId.trim('/').removeSuffix(".html")
+        val (_, html) = executeGet("https://freewebnovel.com/$slug.html", "https://freewebnovel.com/", "FreeWebNovel")
+        val doc = Jsoup.parse(html, "https://freewebnovel.com")
+        val seen = HashSet<String>()
+        return doc.select("#idData li a, ul.ul-list5 li a").mapNotNull { a ->
+            val href = a.attr("href").trimStart('/')
+            if (href.isBlank() || !seen.add(href)) return@mapNotNull null
+            val title = a.text().trim()
+            val num = Regex("(\\d+(?:\\.\\d+)?)").find(title)?.groupValues?.get(1) ?: "${seen.size}"
+            SourceChapter(id = href, number = num, title = title, scanlator = "FreeWebNovel")
+        }
+    }
+
+    private fun contentFreeWebNovel(chapterId: String): ChapterContent {
+        val url = if (chapterId.startsWith("http")) chapterId else "https://freewebnovel.com/${chapterId.trimStart('/')}"
+        val (_, html) = executeGet(url, "https://freewebnovel.com/", "FreeWebNovel")
+        val doc = Jsoup.parse(html, "https://freewebnovel.com")
+        val container = doc.selectFirst("#article, .txt") ?: throw SourceException("Could not parse FreeWebNovel chapter.")
+        container.select("script, style, iframe, ins").remove()
+        val paras = container.select("p").map { it.text().trim() }.filter { it.isNotBlank() }
+        val text = if (paras.isNotEmpty()) paras.joinToString("\n\n") else container.text().trim()
+        return ChapterContent(mediaType = "novel", htmlContent = safeParagraphs(text))
     }
 
     private fun normalizeUrl(base: String, raw: String): String {

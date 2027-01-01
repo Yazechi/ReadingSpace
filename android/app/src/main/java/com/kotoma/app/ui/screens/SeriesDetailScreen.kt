@@ -1,4 +1,4 @@
-package com.readingspace.app.ui.screens
+package com.kotoma.app.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -34,6 +34,7 @@ import androidx.compose.material.icons.outlined.Favorite
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SwapVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
@@ -47,6 +48,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -63,19 +65,20 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
-import com.readingspace.app.data.DownloadItem
-import com.readingspace.app.data.ProgressData
-import com.readingspace.app.data.Series
-import com.readingspace.app.data.SourceChapter
-import com.readingspace.app.data.SourceSeries
-import com.readingspace.app.data.downloadKey
-import com.readingspace.app.data.progressKey
-import com.readingspace.app.sources.SourceClient
-import com.readingspace.app.ui.components.FlatMetaChip
-import com.readingspace.app.ui.components.HairlineDivider
-import com.readingspace.app.ui.components.SectionHeader
-import com.readingspace.app.ui.components.sourceDisplayName
-import com.readingspace.app.ui.theme.ReadingSpaceTheme
+import com.kotoma.app.data.DownloadItem
+import com.kotoma.app.data.ProgressData
+import com.kotoma.app.data.Series
+import com.kotoma.app.data.SourceChapter
+import com.kotoma.app.data.SourceSeries
+import com.kotoma.app.data.downloadKey
+import com.kotoma.app.data.progressKey
+import com.kotoma.app.sources.SourceClient
+import com.kotoma.app.ui.components.FlatMetaChip
+import com.kotoma.app.ui.components.HairlineDivider
+import com.kotoma.app.ui.components.SectionHeader
+import com.kotoma.app.ui.components.SegmentedPill
+import com.kotoma.app.ui.components.sourceDisplayName
+import com.kotoma.app.ui.theme.KotomaTheme
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -86,6 +89,7 @@ fun SeriesDetailScreen(
     allCollections: List<String>,
     progress: ProgressData,
     downloads: Map<String, DownloadItem>,
+    dataSaver: Boolean = false,
     onBack: () -> Unit,
     onAddToLibrary: (Series) -> Unit,
     onRemoveFromLibrary: (Series) -> Unit,
@@ -93,9 +97,10 @@ fun SeriesDetailScreen(
     onReadChapter: (Series, SourceChapter, List<SourceChapter>) -> Unit,
     onToggleChapterRead: (Series, SourceChapter, Boolean) -> Unit,
     onDownloadChapter: (Series, SourceChapter) -> Unit,
-    onDeleteChapterDownload: (Series, SourceChapter) -> Unit
+    onDeleteChapterDownload: (Series, SourceChapter) -> Unit,
+    onSearchElsewhere: (String) -> Unit = {}
 ) {
-    val p = ReadingSpaceTheme.palette
+    val p = KotomaTheme.palette
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
@@ -106,6 +111,7 @@ fun SeriesDetailScreen(
     var isLoading by remember(series.id) { mutableStateOf(true) }
     var errorMsg by remember(series.id) { mutableStateOf<String?>(null) }
     var sortDescending by remember { mutableStateOf(true) }
+    var chapterFilterIdx by remember { mutableIntStateOf(0) } // 0=All, 1=Unread, 2=Downloaded
     var synopsisExpanded by remember { mutableStateOf(false) }
     var showCollectionsDialog by remember { mutableStateOf(false) }
     var showRemoveDialog by remember { mutableStateOf(false) }
@@ -163,11 +169,18 @@ fun SeriesDetailScreen(
         loadDetails()
     }
 
-    val sortedChapters = remember(chapters, sortDescending) {
+    val sortedChapters = remember(chapters, sortDescending, chapterFilterIdx, progress.items, downloads) {
+        val filtered = chapters.filter { ch ->
+            when (chapterFilterIdx) {
+                1 -> progress.items[progressKey(series.id, ch.id)]?.completed != true
+                2 -> downloads[downloadKey(series.id, ch.id)]?.status == "completed"
+                else -> true
+            }
+        }
         if (sortDescending) {
-            chapters.sortedByDescending { it.number.toFloatOrNull() ?: 0f }
+            filtered.sortedByDescending { it.number.toFloatOrNull() ?: 0f }
         } else {
-            chapters.sortedBy { it.number.toFloatOrNull() ?: 0f }
+            filtered.sortedBy { it.number.toFloatOrNull() ?: 0f }
         }
     }
 
@@ -196,8 +209,15 @@ fun SeriesDetailScreen(
                 Box(modifier = Modifier.fillMaxWidth()) {
                     if (enriched.coverUrl.isNotBlank()) {
                         AsyncImage(
-                            model = remember(enriched.coverUrl, enriched.sourceId) {
-                                SourceClient.buildImageRequest(context, enriched.coverUrl, sourceId = enriched.sourceId)
+                            model = remember(enriched.coverUrl, enriched.sourceId, dataSaver) {
+                                SourceClient.buildImageRequest(
+                                    context,
+                                    enriched.coverUrl,
+                                    sourceId = enriched.sourceId,
+                                    dataSaver = dataSaver,
+                                    maxWidth = 480,
+                                    maxHeight = 720
+                                )
                             },
                             contentDescription = null,
                             contentScale = ContentScale.Crop,
@@ -262,8 +282,15 @@ fun SeriesDetailScreen(
                             verticalAlignment = Alignment.Bottom
                         ) {
                             AsyncImage(
-                                model = remember(enriched.coverUrl, enriched.sourceId) {
-                                    SourceClient.buildImageRequest(context, enriched.coverUrl, sourceId = enriched.sourceId)
+                                model = remember(enriched.coverUrl, enriched.sourceId, dataSaver) {
+                                    SourceClient.buildImageRequest(
+                                        context,
+                                        enriched.coverUrl,
+                                        sourceId = enriched.sourceId,
+                                        dataSaver = dataSaver,
+                                        maxWidth = 360,
+                                        maxHeight = 540
+                                    )
                                 },
                                 contentDescription = enriched.title,
                                 contentScale = ContentScale.Crop,
@@ -430,34 +457,84 @@ fun SeriesDetailScreen(
                             }
                         }
                     }
+
+                    Spacer(Modifier.height(12.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FlatMetaChip(
+                            label = "Other Sources",
+                            onClick = { onSearchElsewhere(enriched.title) },
+                            leading = {
+                                Icon(
+                                    imageVector = Icons.Outlined.Search,
+                                    contentDescription = null,
+                                    tint = p.inkMuted,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                        )
+                        if (chapters.isNotEmpty()) {
+                            FlatMetaChip(
+                                label = "Download Next 5",
+                                onClick = {
+                                    chapters
+                                        .sortedBy { it.number.toFloatOrNull() ?: 0f }
+                                        .filter { ch ->
+                                            val isRead = progress.items[progressKey(series.id, ch.id)]?.completed == true
+                                            val isDl = downloads[downloadKey(series.id, ch.id)]?.status == "completed"
+                                            !isRead && !isDl
+                                        }
+                                        .take(5)
+                                        .forEach { ch -> onDownloadChapter(enriched, ch) }
+                                },
+                                leading = {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Download,
+                                        contentDescription = null,
+                                        tint = p.inkMuted,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
+                            )
+                        }
+                    }
                 }
                 HairlineDivider()
             }
 
             // Chapter list header
             item {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    SectionHeader(
-                        title = "${chapters.size} Chapters",
-                        modifier = Modifier.weight(1f)
-                    )
-                    FlatMetaChip(
-                        label = if (sortDescending) "Newest" else "Oldest",
-                        onClick = { sortDescending = !sortDescending },
-                        leading = {
-                            Icon(
-                                imageVector = Icons.Outlined.SwapVert,
-                                contentDescription = null,
-                                tint = p.inkMuted,
-                                modifier = Modifier.size(14.dp)
-                            )
-                        }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        SectionHeader(
+                            title = "${sortedChapters.size} Chapters",
+                            modifier = Modifier.weight(1f)
+                        )
+                        FlatMetaChip(
+                            label = if (sortDescending) "Newest" else "Oldest",
+                            onClick = { sortDescending = !sortDescending },
+                            leading = {
+                                Icon(
+                                    imageVector = Icons.Outlined.SwapVert,
+                                    contentDescription = null,
+                                    tint = p.inkMuted,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                        )
+                    }
+                    SegmentedPill(
+                        options = listOf("All", "Unread", "Downloaded"),
+                        selectedIndex = chapterFilterIdx,
+                        onSelect = { chapterFilterIdx = it }
                     )
                 }
                 HairlineDivider()

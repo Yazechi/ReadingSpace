@@ -1,4 +1,4 @@
-package com.readingspace.app.ui.theme
+package com.kotoma.app.ui.theme
 
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
@@ -15,7 +15,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
 @Immutable
-data class ReadingSpacePalette(
+data class KotomaPalette(
     val id: String,
     val label: String,
     val isDark: Boolean,
@@ -34,7 +34,7 @@ data class ReadingSpacePalette(
     val danger: Color
 )
 
-val ObsidianPalette = ReadingSpacePalette(
+val ObsidianPalette = KotomaPalette(
     id = "obsidian",
     label = "Archival Obsidian",
     isDark = true,
@@ -53,7 +53,7 @@ val ObsidianPalette = ReadingSpacePalette(
     danger = Color(0xFFE5484D)
 )
 
-val DaylightPalette = ReadingSpacePalette(
+val DaylightPalette = KotomaPalette(
     id = "daylight",
     label = "Studio Daylight",
     isDark = false,
@@ -72,7 +72,7 @@ val DaylightPalette = ReadingSpacePalette(
     danger = Color(0xFFCF222E)
 )
 
-val DuskSlatePalette = ReadingSpacePalette(
+val DuskSlatePalette = KotomaPalette(
     id = "dusk-slate",
     label = "Dusk Slate",
     isDark = true,
@@ -91,7 +91,7 @@ val DuskSlatePalette = ReadingSpacePalette(
     danger = Color(0xFFE5534B)
 )
 
-val WarmPaperPalette = ReadingSpacePalette(
+val WarmPaperPalette = KotomaPalette(
     id = "warm-paper",
     label = "Warm Paper",
     isDark = false,
@@ -110,14 +110,14 @@ val WarmPaperPalette = ReadingSpacePalette(
     danger = Color(0xFFB4322A)
 )
 
-val AllAppThemes: List<ReadingSpacePalette> = listOf(
+val AllAppThemes: List<KotomaPalette> = listOf(
     ObsidianPalette,
     DaylightPalette,
     DuskSlatePalette,
     WarmPaperPalette
 )
 
-fun paletteById(id: String): ReadingSpacePalette =
+fun paletteById(id: String): KotomaPalette =
     AllAppThemes.find { it.id == id } ?: ObsidianPalette
 
 @Immutable
@@ -173,11 +173,11 @@ val NovelCanvasThemes: List<NovelCanvasColors> = listOf(
 fun novelCanvasById(id: String): NovelCanvasColors =
     NovelCanvasThemes.find { it.id == id } ?: NovelCanvasThemes[1]
 
-val LocalReadingSpacePalette = staticCompositionLocalOf { ObsidianPalette }
+val LocalKotomaPalette = staticCompositionLocalOf { ObsidianPalette }
 
-object ReadingSpaceTheme {
-    val palette: ReadingSpacePalette
-        @Composable get() = LocalReadingSpacePalette.current
+object KotomaTheme {
+    val palette: KotomaPalette
+        @Composable get() = LocalKotomaPalette.current
 }
 
 private val AppTypography = Typography(
@@ -242,7 +242,7 @@ private val AppTypography = Typography(
 )
 
 @Composable
-fun ReadingSpaceTheme(
+fun KotomaTheme(
     themeId: String,
     content: @Composable () -> Unit
 ) {
@@ -285,7 +285,7 @@ fun ReadingSpaceTheme(
         )
     }
 
-    CompositionLocalProvider(LocalReadingSpacePalette provides p) {
+    CompositionLocalProvider(LocalKotomaPalette provides p) {
         MaterialTheme(
             colorScheme = colorScheme,
             typography = AppTypography,

@@ -1,4 +1,4 @@
-package com.readingspace.app.data
+package com.kotoma.app.data
 
 import kotlinx.serialization.Serializable
 import java.util.UUID
@@ -8,7 +8,8 @@ data class ReaderOverride(
     val mode: String? = null,
     val fontSize: Int? = null,
     val lineHeight: Float? = null,
-    val novelTheme: String? = null
+    val novelTheme: String? = null,
+    val fontFamily: String? = null
 )
 
 @Serializable
@@ -86,6 +87,7 @@ data class SettingsData(
     val defaultNovelMode: String = "novel-scroll",
     val novelFontSize: Int = 18,
     val novelLineHeight: Float = 1.65f,
+    val novelFontFamily: String = "serif", // "serif" | "sans" | "mono"
     val novelCanvasTheme: String = "warm-paper", // "daylight" | "warm-paper" | "dusk-slate" | "oled-ink"
     val incognito: Boolean = false,
     val deviceId: String = UUID.randomUUID().toString(),
@@ -252,6 +254,13 @@ fun defaultAchievements(): List<Achievement> = listOf(
         target = 100
     ),
     Achievement(
+        id = "chapters_250",
+        title = "Archivist",
+        description = "Complete 250 chapters.",
+        progress = 0,
+        target = 250
+    ),
+    Achievement(
         id = "pages_250",
         title = "Page Turner",
         description = "Read 250 manga pages.",
@@ -259,11 +268,88 @@ fun defaultAchievements(): List<Achievement> = listOf(
         target = 250
     ),
     Achievement(
+        id = "pages_1000",
+        title = "Thousand Panels",
+        description = "Read 1,000 manga pages.",
+        progress = 0,
+        target = 1000
+    ),
+    Achievement(
+        id = "pages_5000",
+        title = "Panel Master",
+        description = "Read 5,000 manga pages.",
+        progress = 0,
+        target = 5000
+    ),
+    Achievement(
+        id = "collector_5",
+        title = "Curator",
+        description = "Add 5 series to your library.",
+        progress = 0,
+        target = 5
+    ),
+    Achievement(
+        id = "collector_20",
+        title = "Librarian",
+        description = "Add 20 series to your library.",
+        progress = 0,
+        target = 20
+    ),
+    Achievement(
+        id = "collector_50",
+        title = "Grand Shelf",
+        description = "Add 50 series to your library.",
+        progress = 0,
+        target = 50
+    ),
+    Achievement(
+        id = "favorites_5",
+        title = "Inner Circle",
+        description = "Favorite 5 series in your library.",
+        progress = 0,
+        target = 5
+    ),
+    Achievement(
+        id = "dual_reader",
+        title = "Both Worlds",
+        description = "Save both a manga and a light novel.",
+        progress = 0,
+        target = 2
+    ),
+    Achievement(
+        id = "offline_5",
+        title = "Offline Ready",
+        description = "Download 5 chapters for offline reading.",
+        progress = 0,
+        target = 5
+    ),
+    Achievement(
+        id = "collections_5",
+        title = "Shelf Organizer",
+        description = "Maintain 5 collections.",
+        progress = 0,
+        target = 5
+    ),
+    Achievement(
+        id = "streak_3",
+        title = "Three-Day Flow",
+        description = "Read on 3 consecutive days.",
+        progress = 0,
+        target = 3
+    ),
+    Achievement(
         id = "streak_7",
         title = "Seven-Day Habit",
         description = "Read on 7 consecutive days.",
         progress = 0,
         target = 7
+    ),
+    Achievement(
+        id = "streak_30",
+        title = "Unbroken Habit",
+        description = "Read on 30 consecutive days.",
+        progress = 0,
+        target = 30
     )
 )
 

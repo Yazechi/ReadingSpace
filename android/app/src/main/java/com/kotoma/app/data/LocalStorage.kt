@@ -1,4 +1,4 @@
-package com.readingspace.app.data
+package com.kotoma.app.data
 
 import android.content.Context
 import android.net.Uri
@@ -16,7 +16,13 @@ import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 
 class LocalStorage(private val context: Context) {
-    val rootDir: File = File(context.filesDir, "readingspace").apply { mkdirs() }
+    val rootDir: File = File(context.filesDir, "kotoma").apply {
+        val legacy = File(context.filesDir, "readingspace")
+        if (!exists() && legacy.exists()) {
+            legacy.renameTo(this)
+        }
+        mkdirs()
+    }
     val downloadsDir: File = File(rootDir, "downloads").apply { mkdirs() }
 
     val json: Json = Json {
@@ -104,7 +110,9 @@ class LocalStorage(private val context: Context) {
     fun recordReadingActivity(
         current: AchievementsData,
         chaptersDelta: Int = 0,
-        pagesDelta: Int = 0
+        pagesDelta: Int = 0,
+        library: LibraryData? = null,
+        downloads: DownloadsData? = null
     ): AchievementsData {
         val today = LocalDate.now()
         val last = runCatching { LocalDate.parse(current.lastReadDate) }.getOrNull()
@@ -115,13 +123,24 @@ class LocalStorage(private val context: Context) {
         }
         val chapters = current.chaptersRead + chaptersDelta
         val pages = current.pagesRead + pagesDelta
+        val libCount = library?.series?.size ?: 0
+        val favCount = library?.series?.count { it.favorite } ?: 0
+        val hasManga = if (library?.series?.any { it.mediaType == "manga" } == true) 1 else 0
+        val hasNovel = if (library?.series?.any { it.mediaType == "novel" } == true) 1 else 0
+        val offlineCount = downloads?.items?.count { it.status == "completed" } ?: 0
+        val colCount = library?.collections?.size ?: 0
         val now = System.currentTimeMillis()
 
         val updatedList = current.unlocked.map { ach ->
             val newProg = when (ach.id) {
-                "first_chapter", "chapters_10", "chapters_50", "chapters_100" -> chapters
-                "pages_250" -> pages
-                "streak_7" -> newStreak
+                "first_chapter", "chapters_10", "chapters_50", "chapters_100", "chapters_250" -> chapters
+                "pages_250", "pages_1000", "pages_5000" -> pages
+                "collector_5", "collector_20", "collector_50" -> if (library != null) libCount else ach.progress
+                "favorites_5" -> if (library != null) favCount else ach.progress
+                "dual_reader" -> if (library != null) (hasManga + hasNovel) else ach.progress
+                "offline_5" -> if (downloads != null) offlineCount else ach.progress
+                "collections_5" -> if (library != null) colCount else ach.progress
+                "streak_3", "streak_7", "streak_30" -> newStreak
                 else -> ach.progress
             }.coerceAtMost(ach.target)
             val unlockedAt = if (ach.unlockedAt != null) ach.unlockedAt else if (newProg >= ach.target) now else null
@@ -138,6 +157,47 @@ class LocalStorage(private val context: Context) {
         )
         saveAchievements(updated)
         return updated
+    }
+
+    fun syncCollectionAchievements(
+        current: AchievementsData,
+        library: LibraryData,
+        downloads: DownloadsData
+    ): AchievementsData {
+        val libCount = library.series.size
+        val favCount = library.series.count { it.favorite }
+        val hasManga = if (library.series.any { it.mediaType == "manga" }) 1 else 0
+        val hasNovel = if (library.series.any { it.mediaType == "novel" }) 1 else 0
+        val offlineCount = downloads.items.count { it.status == "completed" }
+        val colCount = library.collections.size
+        val now = System.currentTimeMillis()
+        val updatedList = current.unlocked.map { ach ->
+            val newProg = when (ach.id) {
+                "collector_5", "collector_20", "collector_50" -> libCount
+                "favorites_5" -> favCount
+                "dual_reader" -> hasManga + hasNovel
+                "offline_5" -> offlineCount
+                "collections_5" -> colCount
+                else -> ach.progress
+            }.coerceAtMost(ach.target)
+            val unlockedAt = if (ach.unlockedAt != null) ach.unlockedAt else if (newProg >= ach.target) now else null
+            ach.copy(progress = newProg, unlockedAt = unlockedAt)
+        }
+        val updated = current.copy(unlocked = updatedList, updatedAt = now)
+        saveAchievements(updated)
+        return updated
+    }
+
+    fun imageCacheDir(): File = File(context.cacheDir, "image_cache")
+
+    fun imageCacheSizeBytes(): Long = directorySizeBytes(imageCacheDir())
+
+    fun clearImageCache(): Long {
+        val dir = imageCacheDir()
+        val size = directorySizeBytes(dir)
+        if (dir.exists()) dir.deleteRecursively()
+        dir.mkdirs()
+        return size
     }
 
     // ---- Offline Chapter Cache ----

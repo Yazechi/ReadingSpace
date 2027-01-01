@@ -1,4 +1,4 @@
-package com.readingspace.app.ui.screens
+package com.kotoma.app.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -42,19 +42,19 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
-import com.readingspace.app.data.DownloadItem
-import com.readingspace.app.data.DownloadsData
-import com.readingspace.app.data.UpdateEntry
-import com.readingspace.app.data.UpdatesData
-import com.readingspace.app.sources.SourceClient
-import com.readingspace.app.ui.components.EmptyStateView
-import com.readingspace.app.ui.components.HairlineDivider
-import com.readingspace.app.ui.components.HoldToConfirmButton
-import com.readingspace.app.ui.components.SegmentedPill
-import com.readingspace.app.ui.components.formatBytes
-import com.readingspace.app.ui.components.formatTimestamp
-import com.readingspace.app.ui.components.sourceDisplayName
-import com.readingspace.app.ui.theme.ReadingSpaceTheme
+import com.kotoma.app.data.DownloadItem
+import com.kotoma.app.data.DownloadsData
+import com.kotoma.app.data.UpdateEntry
+import com.kotoma.app.data.UpdatesData
+import com.kotoma.app.sources.SourceClient
+import com.kotoma.app.ui.components.EmptyStateView
+import com.kotoma.app.ui.components.HairlineDivider
+import com.kotoma.app.ui.components.HoldToConfirmButton
+import com.kotoma.app.ui.components.SegmentedPill
+import com.kotoma.app.ui.components.formatBytes
+import com.kotoma.app.ui.components.formatTimestamp
+import com.kotoma.app.ui.components.sourceDisplayName
+import com.kotoma.app.ui.theme.KotomaTheme
 
 @Composable
 fun UpdatesAndDownloadsScreen(
@@ -69,7 +69,7 @@ fun UpdatesAndDownloadsScreen(
     onDeleteDownload: (DownloadItem) -> Unit,
     onPurgeAllDownloads: () -> Unit
 ) {
-    val p = ReadingSpaceTheme.palette
+    val p = KotomaTheme.palette
     val context = LocalContext.current
     var tab by remember { mutableIntStateOf(0) } // 0 = Updates, 1 = Downloads
 

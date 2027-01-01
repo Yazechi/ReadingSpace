@@ -1,4 +1,4 @@
-package com.readingspace.app.ui.screens
+package com.kotoma.app.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -29,9 +29,13 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.SwapVert
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -54,37 +58,48 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
-import com.readingspace.app.data.ChapterProgress
-import com.readingspace.app.data.LibraryData
-import com.readingspace.app.data.ProgressData
-import com.readingspace.app.data.Series
-import com.readingspace.app.sources.SourceClient
-import com.readingspace.app.ui.components.EmptyStateView
-import com.readingspace.app.ui.components.FlatMetaChip
-import com.readingspace.app.ui.components.HairlineDivider
-import com.readingspace.app.ui.components.SectionHeader
-import com.readingspace.app.ui.components.SegmentedPill
-import com.readingspace.app.ui.components.SeriesCoverCard
-import com.readingspace.app.ui.components.sourceDisplayName
-import com.readingspace.app.ui.theme.ReadingSpaceTheme
+import com.kotoma.app.data.ChapterProgress
+import com.kotoma.app.data.LibraryData
+import com.kotoma.app.data.ProgressData
+import com.kotoma.app.data.Series
+import com.kotoma.app.sources.SourceClient
+import com.kotoma.app.ui.components.EmptyStateView
+import com.kotoma.app.ui.components.FlatMetaChip
+import com.kotoma.app.ui.components.HairlineDivider
+import com.kotoma.app.ui.components.SectionHeader
+import com.kotoma.app.ui.components.SegmentedPill
+import com.kotoma.app.ui.components.SeriesCoverCard
+import com.kotoma.app.ui.components.sourceDisplayName
+import com.kotoma.app.ui.theme.KotomaTheme
 
 @Composable
 fun LibraryScreen(
     library: LibraryData,
     progress: ProgressData,
+    dataSaver: Boolean = false,
     onOpenSeries: (Series) -> Unit,
     onResumeSeries: (Series, ChapterProgress) -> Unit,
     onAddCollection: (String) -> Unit,
     onNavigateBrowse: () -> Unit
 ) {
-    val p = ReadingSpaceTheme.palette
+    val p = KotomaTheme.palette
     val context = LocalContext.current
     var mediaTab by remember { mutableIntStateOf(0) } // 0=All, 1=Manga, 2=Novels
     var selectedCollection by remember { mutableStateOf("All") }
+    var unreadOnly by remember { mutableStateOf(false) }
+    var sortBy by remember { mutableStateOf("recent") } // recent | title | added | unread
+    var sortMenuOpen by remember { mutableStateOf(false) }
     var searchExpanded by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var showNewCollectionDialog by remember { mutableStateOf(false) }
     var newCollectionName by remember { mutableStateOf("") }
+
+    val sortLabels = mapOf(
+        "recent" to "Recently Read",
+        "title" to "Title",
+        "added" to "Date Added",
+        "unread" to "Unread Count"
+    )
 
     val seriesById = remember(library.series) { library.series.associateBy { it.id } }
 
@@ -98,8 +113,8 @@ fun LibraryScreen(
         }.take(10)
     }
 
-    val filtered = remember(library.series, mediaTab, selectedCollection, query) {
-        library.series.filter { s ->
+    val filtered = remember(library.series, mediaTab, selectedCollection, unreadOnly, sortBy, query) {
+        val base = library.series.filter { s ->
             val mediaMatch = when (mediaTab) {
                 1 -> s.mediaType == "manga"
                 2 -> s.mediaType == "novel"
@@ -110,13 +125,22 @@ fun LibraryScreen(
                 "Favorites" -> s.favorite
                 else -> selectedCollection in s.collections
             }
+            val unreadMatch = !unreadOnly || s.unreadCount > 0
             val q = query.trim().lowercase()
             val queryMatch = q.isEmpty() ||
                 s.title.lowercase().contains(q) ||
                 s.author.lowercase().contains(q) ||
                 s.tags.any { it.lowercase().contains(q) }
-            mediaMatch && collectionMatch && queryMatch
-        }.sortedByDescending { it.updatedAt }
+            mediaMatch && collectionMatch && unreadMatch && queryMatch
+        }
+        when (sortBy) {
+            "title" -> base.sortedBy { it.title.lowercase() }
+            "added" -> base.sortedByDescending { it.addedAt }
+            "unread" -> base.sortedByDescending { it.unreadCount }
+            else -> base.sortedByDescending { s ->
+                progress.items.values.filter { it.seriesId == s.id }.maxOfOrNull { it.updatedAt } ?: s.updatedAt
+            }
+        }
     }
 
     Column(
@@ -145,6 +169,47 @@ fun LibraryScreen(
                 )
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
+                Box {
+                    IconButton(onClick = { sortMenuOpen = true }) {
+                        Icon(
+                            imageVector = Icons.Outlined.SwapVert,
+                            contentDescription = "Sort library",
+                            tint = p.ink
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = sortMenuOpen,
+                        onDismissRequest = { sortMenuOpen = false },
+                        modifier = Modifier
+                            .background(p.surface)
+                            .border(1.dp, p.hairline, RoundedCornerShape(6.dp))
+                    ) {
+                        sortLabels.forEach { (key, label) ->
+                            DropdownMenuItem(
+                                text = {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text(label, color = p.ink)
+                                        if (sortBy == key) {
+                                            Icon(
+                                                Icons.Outlined.Check,
+                                                contentDescription = null,
+                                                tint = p.accent,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                        }
+                                    }
+                                },
+                                onClick = {
+                                    sortBy = key
+                                    sortMenuOpen = false
+                                }
+                            )
+                        }
+                    }
+                }
                 IconButton(onClick = {
                     searchExpanded = !searchExpanded
                     if (!searchExpanded) query = ""
@@ -204,6 +269,13 @@ fun LibraryScreen(
                     label = "All",
                     selected = selectedCollection == "All",
                     onClick = { selectedCollection = "All" }
+                )
+            }
+            item {
+                FlatMetaChip(
+                    label = "Unread Only",
+                    selected = unreadOnly,
+                    onClick = { unreadOnly = !unreadOnly }
                 )
             }
             item {
@@ -277,8 +349,15 @@ fun LibraryScreen(
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         AsyncImage(
-                                            model = remember(s.coverUrl, s.sourceId) {
-                                                SourceClient.buildImageRequest(context, s.coverUrl, sourceId = s.sourceId)
+                                            model = remember(s.coverUrl, s.sourceId, dataSaver) {
+                                                SourceClient.buildImageRequest(
+                                                    context,
+                                                    s.coverUrl,
+                                                    sourceId = s.sourceId,
+                                                    dataSaver = dataSaver,
+                                                    maxWidth = 240,
+                                                    maxHeight = 360
+                                                )
                                             },
                                             contentDescription = s.title,
                                             contentScale = ContentScale.Crop,
@@ -362,6 +441,7 @@ fun LibraryScreen(
                             mediaType = s.mediaType,
                             unreadCount = s.unreadCount,
                             subtitle = sourceDisplayName(s.sourceId),
+                            dataSaver = dataSaver,
                             onClick = { onOpenSeries(s) }
                         )
                     }

@@ -1,14 +1,14 @@
-package com.readingspace.app.sync
+package com.kotoma.app.sync
 
-import com.readingspace.app.data.AchievementsData
-import com.readingspace.app.data.ChapterProgress
-import com.readingspace.app.data.LibraryData
-import com.readingspace.app.data.LocalStorage
-import com.readingspace.app.data.PeerDevice
-import com.readingspace.app.data.ProgressData
-import com.readingspace.app.data.Series
-import com.readingspace.app.data.SettingsData
-import com.readingspace.app.data.SyncBundle
+import com.kotoma.app.data.AchievementsData
+import com.kotoma.app.data.ChapterProgress
+import com.kotoma.app.data.LibraryData
+import com.kotoma.app.data.LocalStorage
+import com.kotoma.app.data.PeerDevice
+import com.kotoma.app.data.ProgressData
+import com.kotoma.app.data.Series
+import com.kotoma.app.data.SettingsData
+import com.kotoma.app.data.SyncBundle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
@@ -56,7 +56,7 @@ object LanSync {
     ): List<PeerDevice> = withContext(Dispatchers.IO) {
         val peers = LinkedHashMap<String, PeerDevice>()
         val announce = JSONObject()
-            .put("app", "readingspace")
+            .put("app", "kotoma")
             .put("deviceId", selfDeviceId)
             .put("deviceName", selfDeviceName)
             .put("port", DEFAULT_SYNC_PORT)
@@ -91,7 +91,7 @@ object LanSync {
                     socket.receive(packet)
                     val text = String(packet.data, 0, packet.length, Charsets.UTF_8)
                     val obj = JSONObject(text)
-                    if (obj.optString("app") == "readingspace") {
+                    if (obj.optString("app") == "kotoma" || obj.optString("app") == "readingspace") {
                         val id = obj.optString("deviceId")
                         if (id.isNotBlank() && id != selfDeviceId) {
                             val name = obj.optString("deviceName", "Desktop")
@@ -133,7 +133,7 @@ object LanSync {
         val remoteBundle = try {
             val exportReq = Request.Builder()
                 .url("$baseUrl/sync/export")
-                .header("User-Agent", "ReadingSpace/2.0 (Android)")
+                .header("User-Agent", "Kotoma/1.1 (Android)")
                 .get()
                 .build()
             http.newCall(exportReq).execute().use { resp ->
@@ -172,7 +172,7 @@ object LanSync {
                 .toRequestBody("application/json; charset=utf-8".toMediaType())
             val req = Request.Builder()
                 .url("$baseUrl/sync/merge")
-                .header("User-Agent", "ReadingSpace/2.0 (Android)")
+                .header("User-Agent", "Kotoma/1.1 (Android)")
                 .post(payload)
                 .build()
             http.newCall(req).execute().use { resp -> resp.isSuccessful }

@@ -1,4 +1,4 @@
-package com.readingspace.app.ui.components
+package com.kotoma.app.ui.components
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -51,8 +51,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
-import com.readingspace.app.sources.SourceClient
-import com.readingspace.app.ui.theme.ReadingSpaceTheme
+import com.kotoma.app.sources.SourceClient
+import com.kotoma.app.ui.theme.KotomaTheme
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -63,7 +63,7 @@ fun HairlineDivider(modifier: Modifier = Modifier) {
     HorizontalDivider(
         modifier = modifier,
         thickness = 1.dp,
-        color = ReadingSpaceTheme.palette.hairline
+        color = KotomaTheme.palette.hairline
     )
 }
 
@@ -81,7 +81,7 @@ fun SectionHeader(
         Text(
             text = title,
             style = MaterialTheme.typography.titleMedium,
-            color = ReadingSpaceTheme.palette.ink,
+            color = KotomaTheme.palette.ink,
             fontWeight = FontWeight.SemiBold
         )
         if (trailing != null) trailing()
@@ -95,7 +95,7 @@ fun SegmentedPill(
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val p = ReadingSpaceTheme.palette
+    val p = KotomaTheme.palette
     Row(
         modifier = modifier
             .clip(RoundedCornerShape(8.dp))
@@ -146,10 +146,11 @@ fun SeriesCoverCard(
     mediaType: String,
     unreadCount: Int = 0,
     subtitle: String = "",
+    dataSaver: Boolean = false,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val p = ReadingSpaceTheme.palette
+    val p = KotomaTheme.palette
     val context = LocalContext.current
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
@@ -181,8 +182,15 @@ fun SeriesCoverCard(
         ) {
             if (coverUrl.isNotBlank()) {
                 AsyncImage(
-                    model = remember(coverUrl, sourceId) {
-                        SourceClient.buildImageRequest(context, coverUrl, sourceId = sourceId)
+                    model = remember(coverUrl, sourceId, dataSaver) {
+                        SourceClient.buildImageRequest(
+                            context,
+                            coverUrl,
+                            sourceId = sourceId,
+                            dataSaver = dataSaver,
+                            maxWidth = 360,
+                            maxHeight = 540
+                        )
                     },
                     contentDescription = title,
                     contentScale = ContentScale.Crop,
@@ -289,7 +297,7 @@ fun HoldToConfirmButton(
     onConfirmed: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val p = ReadingSpaceTheme.palette
+    val p = KotomaTheme.palette
     val scope = rememberCoroutineScope()
     val progress = remember { Animatable(0f) }
     var holding by remember { mutableStateOf(false) }
@@ -346,7 +354,7 @@ fun EmptyStateView(
     onAction: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    val p = ReadingSpaceTheme.palette
+    val p = KotomaTheme.palette
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -399,7 +407,7 @@ fun FlatMetaChip(
     onClick: (() -> Unit)? = null,
     leading: (@Composable () -> Unit)? = null
 ) {
-    val p = ReadingSpaceTheme.palette
+    val p = KotomaTheme.palette
     val bg = if (selected) p.accentSoft else p.elevated
     val border = if (selected) p.accent else p.hairline
     val fg = if (selected) p.ink else p.inkMuted

@@ -1,4 +1,4 @@
-package com.readingspace.app.ui.screens
+package com.kotoma.app.ui.screens
 
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
@@ -45,6 +45,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -70,20 +72,22 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
-import com.readingspace.app.data.ChapterContent
-import com.readingspace.app.data.ChapterProgress
-import com.readingspace.app.data.LocalStorage
-import com.readingspace.app.data.Series
-import com.readingspace.app.data.SettingsData
-import com.readingspace.app.data.SourceChapter
-import com.readingspace.app.sources.SourceClient
-import com.readingspace.app.ui.components.FlatMetaChip
-import com.readingspace.app.ui.components.HairlineDivider
-import com.readingspace.app.ui.components.SegmentedPill
-import com.readingspace.app.ui.theme.NovelCanvasThemes
-import com.readingspace.app.ui.theme.ReadingSpaceTheme
-import com.readingspace.app.ui.theme.novelCanvasById
+import coil.Coil
+import coil.compose.SubcomposeAsyncImage
+import com.kotoma.app.data.ChapterContent
+import com.kotoma.app.data.ChapterProgress
+import com.kotoma.app.data.LocalStorage
+import com.kotoma.app.data.Series
+import com.kotoma.app.data.SettingsData
+import com.kotoma.app.data.SourceChapter
+import com.kotoma.app.sources.SourceClient
+import com.kotoma.app.ui.components.FlatMetaChip
+import com.kotoma.app.ui.components.HairlineDivider
+import com.kotoma.app.ui.components.SegmentedPill
+import com.kotoma.app.ui.theme.NovelCanvasThemes
+import com.kotoma.app.ui.theme.KotomaTheme
+import com.kotoma.app.ui.theme.novelCanvasById
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
 
@@ -99,7 +103,7 @@ fun ReaderScreen(
     onProgressChange: (Series, SourceChapter, Int, Int, Float, Boolean) -> Unit,
     onUpdateSettings: (SettingsData) -> Unit
 ) {
-    val p = ReadingSpaceTheme.palette
+    val p = KotomaTheme.palette
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
@@ -121,6 +125,14 @@ fun ReaderScreen(
     }
     var novelThemeId by remember {
         mutableStateOf(series.readerOverride?.novelTheme ?: settings.novelCanvasTheme)
+    }
+    var novelFontFamilyId by remember {
+        mutableStateOf(series.readerOverride?.fontFamily ?: settings.novelFontFamily)
+    }
+    val novelComposeFont = when (novelFontFamilyId) {
+        "sans" -> FontFamily.SansSerif
+        "mono" -> FontFamily.Monospace
+        else -> FontFamily.Serif
     }
 
     val chapterIndex = remember(currentChapter.id, chapterList) {
@@ -145,31 +157,61 @@ fun ReaderScreen(
     var ttsActiveIndex by remember { mutableIntStateOf(-1) }
 
     val novelParagraphs = remember(content?.htmlContent) {
-        content?.htmlContent
-            ?.split(Regex("\n\\s*\n|\n"))
-            ?.map { it.trim() }
-            ?.filter { it.isNotBlank() }
-            .orEmpty()
+        val raw = content?.htmlContent.orEmpty()
+        if (raw.isBlank()) {
+            emptyList()
+        } else {
+            val out = mutableListOf<String>()
+            for (part in raw.split(Regex("\n\\s*\n|\n"))) {
+                val trimmed = part.trim()
+                if (trimmed.isEmpty()) continue
+                if (trimmed.length <= 1000) {
+                    out.add(trimmed)
+                } else {
+                    var i = 0
+                    while (i < trimmed.length) {
+                        val end = (i + 950).coerceAtMost(trimmed.length)
+                        out.add(trimmed.substring(i, end).trim())
+                        i = end
+                    }
+                }
+            }
+            out
+        }
+    }
+
+    val novelReadingMinutes = remember(novelParagraphs) {
+        if (novelParagraphs.isEmpty()) 0
+        else {
+            val words = novelParagraphs.sumOf { it.split(Regex("\\s+")).size }
+            (words / 230).coerceAtLeast(1)
+        }
     }
 
     DisposableEffect(series.mediaType) {
         if (series.mediaType == "novel") {
             var engine: TextToSpeech? = null
-            engine = TextToSpeech(context) { status ->
-                if (status == TextToSpeech.SUCCESS) {
-                    val lang = if (series.sourceId == "syosetu") Locale.JAPANESE else Locale.US
-                    val res = engine?.setLanguage(lang)
-                    if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
-                        engine?.language = Locale.getDefault()
+            runCatching {
+                engine = TextToSpeech(context) { status ->
+                    if (status == TextToSpeech.SUCCESS) {
+                        runCatching {
+                            val lang = if (series.sourceId == "syosetu") Locale.JAPANESE else Locale.US
+                            val res = engine?.setLanguage(lang)
+                            if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
+                                engine?.language = Locale.getDefault()
+                            }
+                            ttsReady = true
+                        }
                     }
-                    ttsReady = true
                 }
             }
             ttsEngine = engine
         }
         onDispose {
-            ttsEngine?.stop()
-            ttsEngine?.shutdown()
+            runCatching {
+                ttsEngine?.stop()
+                ttsEngine?.shutdown()
+            }
             ttsEngine = null
             ttsReady = false
             ttsSpeaking = false
@@ -180,39 +222,45 @@ fun ReaderScreen(
         val tts = ttsEngine ?: return
         if (!ttsReady || novelParagraphs.isEmpty()) return
         val safeIdx = startIdx.coerceIn(0, novelParagraphs.lastIndex)
-        tts.setSpeechRate(ttsRate)
-        tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-            override fun onStart(utteranceId: String?) {
-                val idx = utteranceId?.removePrefix("p_")?.toIntOrNull() ?: return
-                scope.launch { ttsActiveIndex = idx }
-            }
+        runCatching {
+            tts.setSpeechRate(ttsRate)
+            tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                override fun onStart(utteranceId: String?) {
+                    val idx = utteranceId?.removePrefix("p_")?.toIntOrNull() ?: return
+                    scope.launch { ttsActiveIndex = idx }
+                }
 
-            override fun onDone(utteranceId: String?) {
-                val idx = utteranceId?.removePrefix("p_")?.toIntOrNull() ?: return
-                scope.launch {
-                    if (idx >= novelParagraphs.lastIndex) {
-                        ttsSpeaking = false
-                        ttsActiveIndex = -1
+                override fun onDone(utteranceId: String?) {
+                    val idx = utteranceId?.removePrefix("p_")?.toIntOrNull() ?: return
+                    scope.launch {
+                        if (idx >= novelParagraphs.lastIndex) {
+                            ttsSpeaking = false
+                            ttsActiveIndex = -1
+                        }
                     }
                 }
-            }
 
-            @Deprecated("Deprecated in Java")
-            override fun onError(utteranceId: String?) {
-                scope.launch { ttsSpeaking = false }
+                @Deprecated("Deprecated in Java")
+                override fun onError(utteranceId: String?) {
+                    scope.launch { ttsSpeaking = false }
+                }
+            })
+            tts.stop()
+            val window = novelParagraphs.drop(safeIdx).take(30)
+            window.forEachIndexed { offset, para ->
+                val clipped = para.take(2800)
+                val queueMode = if (offset == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
+                tts.speak(clipped, queueMode, null, "p_${safeIdx + offset}")
             }
-        })
-        tts.stop()
-        novelParagraphs.drop(safeIdx).forEachIndexed { offset, para ->
-            val queueMode = if (offset == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
-            tts.speak(para, queueMode, null, "p_${safeIdx + offset}")
+            ttsActiveIndex = safeIdx
+            ttsSpeaking = true
+        }.onFailure {
+            ttsSpeaking = false
         }
-        ttsActiveIndex = safeIdx
-        ttsSpeaking = true
     }
 
     fun stopTts() {
-        ttsEngine?.stop()
+        runCatching { ttsEngine?.stop() }
         ttsSpeaking = false
         ttsActiveIndex = -1
     }
@@ -316,6 +364,7 @@ fun ReaderScreen(
                     LaunchedEffect(firstVisible, pages.size) {
                         if (pages.isNotEmpty()) {
                             currentPage = firstVisible
+                            delay(280)
                             val completed = firstVisible >= pages.lastIndex
                             onProgressChange(
                                 series,
@@ -340,13 +389,60 @@ fun ReaderScreen(
                                 if (!hudVisible) showSettingsPanel = false
                             }
                     ) {
-                        itemsIndexed(pages, key = { idx, url -> "${currentChapter.id}_$idx" }) { idx, url ->
-                            AsyncImage(
-                                model = remember(url, referer) {
-                                    SourceClient.buildImageRequest(context, url, referer = referer, sourceId = series.sourceId)
+                        itemsIndexed(pages, key = { idx, _ -> "${currentChapter.id}_$idx" }) { idx, url ->
+                            var retryNonce by remember(url) { mutableIntStateOf(0) }
+                            SubcomposeAsyncImage(
+                                model = remember(url, referer, settings.dataSaver, retryNonce) {
+                                    SourceClient.buildImageRequest(
+                                        context,
+                                        url,
+                                        referer = referer,
+                                        sourceId = series.sourceId,
+                                        dataSaver = settings.dataSaver,
+                                        maxWidth = 900,
+                                        maxHeight = 1440
+                                    )
                                 },
                                 contentDescription = "Page ${idx + 1}",
                                 contentScale = ContentScale.FillWidth,
+                                loading = {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(320.dp)
+                                            .background(Color(0xFF101217)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        CircularProgressIndicator(
+                                            color = p.accent,
+                                            strokeWidth = 2.dp,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    }
+                                },
+                                error = {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(180.dp)
+                                            .background(Color(0xFF14171F))
+                                            .clickable { retryNonce += 1 },
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.Center
+                                    ) {
+                                        Text(
+                                            text = "Page ${idx + 1} failed to load",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = Color(0xFFB0B4BC)
+                                        )
+                                        Spacer(Modifier.height(6.dp))
+                                        Text(
+                                            text = "Tap to retry",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = p.accent
+                                        )
+                                    }
+                                },
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .background(Color.Black)
@@ -360,9 +456,25 @@ fun ReaderScreen(
                         pageCount = { pages.size }
                     )
 
-                    LaunchedEffect(pagerState.currentPage, pages.size) {
+                    LaunchedEffect(pagerState.currentPage, pages.size, settings.dataSaver) {
                         if (pages.isNotEmpty()) {
                             currentPage = pagerState.currentPage
+                            // Preload next 3 pages in background for instant turning
+                            val loader = Coil.imageLoader(context)
+                            for (nextIdx in (pagerState.currentPage + 1)..minOf(pages.lastIndex, pagerState.currentPage + 3)) {
+                                loader.enqueue(
+                                    SourceClient.buildImageRequest(
+                                        context,
+                                        pages[nextIdx],
+                                        referer = referer,
+                                        sourceId = series.sourceId,
+                                        dataSaver = settings.dataSaver,
+                                        maxWidth = 960,
+                                        maxHeight = 1440
+                                    )
+                                )
+                            }
+                            delay(250)
                             val completed = pagerState.currentPage >= pages.lastIndex
                             onProgressChange(
                                 series,
@@ -404,16 +516,51 @@ fun ReaderScreen(
                                 }
                             }
                     ) { pageIdx ->
+                        var retryNonce by remember(pages[pageIdx]) { mutableIntStateOf(0) }
                         Box(
                             modifier = Modifier.fillMaxSize(),
                             contentAlignment = Alignment.Center
                         ) {
-                            AsyncImage(
-                                model = remember(pages[pageIdx], referer) {
-                                    SourceClient.buildImageRequest(context, pages[pageIdx], referer = referer, sourceId = series.sourceId)
+                            SubcomposeAsyncImage(
+                                model = remember(pages[pageIdx], referer, settings.dataSaver, retryNonce) {
+                                    SourceClient.buildImageRequest(
+                                        context,
+                                        pages[pageIdx],
+                                        referer = referer,
+                                        sourceId = series.sourceId,
+                                        dataSaver = settings.dataSaver,
+                                        maxWidth = 960,
+                                        maxHeight = 1440
+                                    )
                                 },
                                 contentDescription = "Page ${pageIdx + 1}",
                                 contentScale = ContentScale.Fit,
+                                loading = {
+                                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                        CircularProgressIndicator(color = p.accent, strokeWidth = 2.dp)
+                                    }
+                                },
+                                error = {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .clickable { retryNonce += 1 },
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.Center
+                                    ) {
+                                        Text(
+                                            text = "Page ${pageIdx + 1} failed to load",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = Color(0xFFB0B4BC)
+                                        )
+                                        Spacer(Modifier.height(8.dp))
+                                        Text(
+                                            text = "Tap to retry",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = p.accent
+                                        )
+                                    }
+                                },
                                 modifier = Modifier.fillMaxSize()
                             )
                         }
@@ -429,6 +576,7 @@ fun ReaderScreen(
                     if (novelParagraphs.isNotEmpty()) {
                         val pct = (visibleIdx + 1).toFloat() / novelParagraphs.size.toFloat()
                         scrollPercent = pct.coerceIn(0f, 1f)
+                        delay(350)
                         onProgressChange(
                             series,
                             currentChapter,
@@ -464,7 +612,7 @@ fun ReaderScreen(
                         Column(modifier = Modifier.padding(bottom = 12.dp)) {
                             Text(
                                 text = currentChapter.title.ifBlank { "Chapter ${currentChapter.number}" },
-                                fontFamily = FontFamily.Serif,
+                                fontFamily = novelComposeFont,
                                 fontSize = (novelFontSize + 6).sp,
                                 lineHeight = (novelFontSize + 12).sp,
                                 fontWeight = FontWeight.SemiBold,
@@ -472,7 +620,7 @@ fun ReaderScreen(
                             )
                             Spacer(Modifier.height(6.dp))
                             Text(
-                                text = "${series.title}${if (content?.isOffline == true) " / Offline" else ""}",
+                                text = "${series.title}${if (novelReadingMinutes > 0) " / Est. $novelReadingMinutes min" else ""}${if (content?.isOffline == true) " / Offline" else ""}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = canvasColors.muted
                             )
@@ -490,7 +638,7 @@ fun ReaderScreen(
                         val active = idx == ttsActiveIndex
                         Text(
                             text = para,
-                            fontFamily = FontFamily.Serif,
+                            fontFamily = novelComposeFont,
                             fontSize = novelFontSize.sp,
                             lineHeight = (novelFontSize * novelLineHeight).sp,
                             color = canvasColors.ink,
@@ -640,7 +788,35 @@ fun ReaderScreen(
                                     onUpdateSettings(settings.copy(defaultMangaMode = chosen))
                                 }
                             )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text("Data Saver (smaller pages)", style = MaterialTheme.typography.labelMedium, color = p.inkMuted)
+                                Switch(
+                                    checked = settings.dataSaver,
+                                    onCheckedChange = { onUpdateSettings(settings.copy(dataSaver = it)) },
+                                    colors = SwitchDefaults.colors(checkedTrackColor = p.accent)
+                                )
+                            }
                         } else {
+                            Text(
+                                text = "Font Family",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = p.inkMuted
+                            )
+                            val fontIds = listOf("serif", "sans", "mono")
+                            val fontLabels = listOf("Serif", "Sans", "Mono")
+                            SegmentedPill(
+                                options = fontLabels,
+                                selectedIndex = fontIds.indexOf(novelFontFamilyId).coerceAtLeast(0),
+                                onSelect = { idx ->
+                                    val chosen = fontIds[idx]
+                                    novelFontFamilyId = chosen
+                                    onUpdateSettings(settings.copy(novelFontFamily = chosen))
+                                }
+                            )
                             Text(
                                 text = "Canvas Theme",
                                 style = MaterialTheme.typography.labelMedium,

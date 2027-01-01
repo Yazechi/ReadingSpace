@@ -1,4 +1,4 @@
-package com.readingspace.app.ui.screens
+package com.kotoma.app.ui.screens
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -36,25 +36,26 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.readingspace.app.data.AchievementsData
-import com.readingspace.app.data.LibraryData
-import com.readingspace.app.data.LocalStorage
-import com.readingspace.app.data.PeerDevice
-import com.readingspace.app.data.ProgressData
-import com.readingspace.app.data.SettingsData
-import com.readingspace.app.data.SourceHealth
-import com.readingspace.app.sources.SourceClient
-import com.readingspace.app.sync.LanSync
-import com.readingspace.app.ui.components.HairlineDivider
-import com.readingspace.app.ui.components.SectionHeader
-import com.readingspace.app.ui.components.SegmentedPill
-import com.readingspace.app.ui.components.StaticStatusDot
-import com.readingspace.app.ui.components.formatBytes
-import com.readingspace.app.ui.components.formatTimestamp
-import com.readingspace.app.ui.theme.AllAppThemes
-import com.readingspace.app.ui.theme.ReadingSpaceTheme
+import com.kotoma.app.data.AchievementsData
+import com.kotoma.app.data.LibraryData
+import com.kotoma.app.data.LocalStorage
+import com.kotoma.app.data.PeerDevice
+import com.kotoma.app.data.ProgressData
+import com.kotoma.app.data.SettingsData
+import com.kotoma.app.data.SourceHealth
+import com.kotoma.app.sources.SourceClient
+import com.kotoma.app.sync.LanSync
+import com.kotoma.app.ui.components.HairlineDivider
+import com.kotoma.app.ui.components.SectionHeader
+import com.kotoma.app.ui.components.SegmentedPill
+import com.kotoma.app.ui.components.StaticStatusDot
+import com.kotoma.app.ui.components.formatBytes
+import com.kotoma.app.ui.components.formatTimestamp
+import com.kotoma.app.ui.theme.AllAppThemes
+import com.kotoma.app.ui.theme.KotomaTheme
 import kotlinx.coroutines.launch
 
 @Composable
@@ -70,8 +71,9 @@ fun SettingsAndStatsScreen(
     onHealthUpdated: (SourceHealth) -> Unit,
     onDataImported: (LibraryData, ProgressData, AchievementsData) -> Unit
 ) {
-    val p = ReadingSpaceTheme.palette
+    val p = KotomaTheme.palette
     val scope = rememberCoroutineScope()
+    val uriHandler = LocalUriHandler.current
 
     var isCheckingHealth by remember { mutableStateOf(false) }
     var isScanningPeers by remember { mutableStateOf(false) }
@@ -80,6 +82,7 @@ fun SettingsAndStatsScreen(
     var manualIp by remember(settings.lastSyncPeerIp) { mutableStateOf(settings.lastSyncPeerIp) }
     var syncMessage by remember { mutableStateOf<String?>(null) }
     var backupMessage by remember { mutableStateOf<String?>(null) }
+    var imageCacheBytes by remember { mutableStateOf(storage.imageCacheSizeBytes()) }
 
     val exportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/zip")
@@ -232,7 +235,7 @@ fun SettingsAndStatsScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text("Data Saver", style = MaterialTheme.typography.bodyMedium, color = p.ink)
                         Text(
-                            "Request lower-resolution pages when supported.",
+                            "Downscale pages and use compact RGB565 decoding to cut memory and bandwidth.",
                             style = MaterialTheme.typography.labelSmall,
                             color = p.inkMuted
                         )
@@ -243,6 +246,47 @@ fun SettingsAndStatsScreen(
                         colors = SwitchDefaults.colors(checkedTrackColor = p.accent)
                     )
                 }
+
+                HairlineDivider()
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Image Disk Cache", style = MaterialTheme.typography.bodyMedium, color = p.ink)
+                        Text(
+                            "Cached covers and manga pages (${formatBytes(imageCacheBytes)}).",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = p.inkMuted
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(p.elevated)
+                            .border(1.dp, p.hairline, RoundedCornerShape(6.dp))
+                            .clickable(enabled = imageCacheBytes > 0L) {
+                                storage.clearImageCache()
+                                imageCacheBytes = 0L
+                            }
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Text("Clear", style = MaterialTheme.typography.labelSmall, color = p.ink)
+                    }
+                }
+
+                HairlineDivider()
+
+                Text("Default Novel Font", style = MaterialTheme.typography.labelMedium, color = p.inkMuted)
+                val fontIds = listOf("serif", "sans", "mono")
+                val fontLabels = listOf("Serif", "Sans", "Mono")
+                SegmentedPill(
+                    options = fontLabels,
+                    selectedIndex = fontIds.indexOf(settings.novelFontFamily).coerceAtLeast(0),
+                    onSelect = { idx -> onUpdateSettings(settings.copy(novelFontFamily = fontIds[idx])) }
+                )
 
                 HairlineDivider()
 
@@ -581,7 +625,7 @@ fun SettingsAndStatsScreen(
                             .clip(RoundedCornerShape(6.dp))
                             .background(p.elevated)
                             .border(1.dp, p.hairline, RoundedCornerShape(6.dp))
-                            .clickable { exportLauncher.launch("readingspace-backup.zip") }
+                            .clickable { exportLauncher.launch("kotoma-backup.zip") }
                             .padding(horizontal = 14.dp, vertical = 10.dp)
                     ) {
                         Text("Export ZIP", style = MaterialTheme.typography.labelMedium, color = p.ink)
@@ -605,13 +649,72 @@ fun SettingsAndStatsScreen(
                     )
                 }
             }
+            HairlineDivider()
+        }
+
+        // About & Credits
+        item {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                SectionHeader(title = "About Kotoma")
+                Text(
+                    text = "From Japanese koto (word) and koma (comic panel). Local-first manga and light novel reader with zero central servers.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = p.inkMuted
+                )
+                HairlineDivider()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Version", style = MaterialTheme.typography.bodySmall, color = p.ink)
+                    Text("v1.1.0 (Android)", style = MaterialTheme.typography.labelSmall, color = p.inkMuted)
+                }
+                HairlineDivider()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { runCatching { uriHandler.openUri("https://github.com/Yazechi") } }
+                        .padding(vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text("Author", style = MaterialTheme.typography.bodySmall, color = p.ink)
+                        Text("github.com/Yazechi", style = MaterialTheme.typography.labelSmall, color = p.inkMuted)
+                    }
+                    Text("Yazechi", style = MaterialTheme.typography.labelMedium, color = p.accent, fontWeight = FontWeight.Medium)
+                }
+                HairlineDivider()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { runCatching { uriHandler.openUri("https://github.com/Yazechi/Kotoma") } }
+                        .padding(vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text("Source Repository", style = MaterialTheme.typography.bodySmall, color = p.ink)
+                        Text("github.com/Yazechi/Kotoma", style = MaterialTheme.typography.labelSmall, color = p.inkMuted)
+                    }
+                    Text("Open GitHub", style = MaterialTheme.typography.labelMedium, color = p.accent, fontWeight = FontWeight.Medium)
+                }
+            }
         }
     }
 }
 
 @Composable
 private fun StatCell(label: String, value: String, modifier: Modifier = Modifier) {
-    val p = ReadingSpaceTheme.palette
+    val p = KotomaTheme.palette
     Column(modifier = modifier) {
         Text(
             text = value,
