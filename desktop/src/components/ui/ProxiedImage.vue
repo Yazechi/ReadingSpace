@@ -11,6 +11,8 @@ const props = withDefaults(
     imgClass?: string;
     showRetry?: boolean;
     eager?: boolean;
+    autoHeight?: boolean;
+    maxWidth?: number;
   }>(),
   {
     src: "",
@@ -19,6 +21,8 @@ const props = withDefaults(
     imgClass: "w-full h-full object-cover",
     showRetry: false,
     eager: false,
+    autoHeight: false,
+    maxWidth: 0,
   }
 );
 
@@ -34,7 +38,8 @@ const retryCount = ref(0);
 
 const resolvedUrl = computed(() => {
   if (!props.src) return "";
-  const base = store.proxiedImageUrl(props.src, props.referer);
+  const widthHint = props.maxWidth > 0 ? props.maxWidth : props.autoHeight ? 900 : 360;
+  const base = store.proxiedImageUrl(props.src, props.referer, widthHint);
   if (retryCount.value > 0 && !base.startsWith("data:") && !base.startsWith("blob:")) {
     const sep = base.includes("?") ? "&" : "?";
     return `${base}${sep}rs_retry=${retryCount.value}`;
@@ -43,14 +48,14 @@ const resolvedUrl = computed(() => {
 });
 
 const monogram = computed(() => {
-  const words = (props.alt || "RS").trim().split(/\s+/).filter(Boolean);
-  if (words.length === 0) return "RS";
+  const words = (props.alt || "KT").trim().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return "KT";
   if (words.length === 1) return words[0].slice(0, 2).toUpperCase();
   return `${words[0][0]}${words[1][0]}`.toUpperCase();
 });
 
 watch(
-  () => [props.src, store.imageProxyPort],
+  () => [props.src, store.imageProxyPort, store.settings.dataSaver],
   () => {
     loaded.value = false;
     failed.value = false;
@@ -68,6 +73,11 @@ function handleLoad(ev: Event) {
 }
 
 function handleError() {
+  // Automatic one-shot retry for flaky CDNs before showing error state
+  if (retryCount.value < 1 && props.src) {
+    retryCount.value += 1;
+    return;
+  }
   loaded.value = false;
   failed.value = true;
   emit("error");
@@ -81,7 +91,10 @@ function retry() {
 </script>
 
 <template>
-  <div class="relative w-full h-full overflow-hidden bg-[var(--bg-subtle)]">
+  <div
+    class="relative w-full overflow-hidden bg-[var(--bg-subtle)]"
+    :class="autoHeight ? (loaded ? 'min-h-0' : failed ? 'min-h-[160px]' : 'min-h-[320px]') : 'h-full'"
+  >
     <div
       v-if="resolvedUrl && !loaded && !failed"
       aria-hidden="true"
@@ -92,7 +105,7 @@ function retry() {
       v-if="resolvedUrl && !failed"
       :src="resolvedUrl"
       :alt="alt"
-      :loading="eager ? 'eager' : 'lazy'"
+      :loading="autoHeight || eager ? 'eager' : 'lazy'"
       decoding="async"
       referrerpolicy="no-referrer"
       @load="handleLoad"
@@ -103,7 +116,8 @@ function retry() {
 
     <div
       v-else
-      class="absolute inset-0 flex flex-col items-center justify-center gap-2 p-3 text-center bg-[var(--bg-surface)] text-[var(--text-muted)]"
+      class="inset-0 flex flex-col items-center justify-center gap-2 p-3 text-center bg-[var(--bg-surface)] text-[var(--text-muted)]"
+      :class="autoHeight ? 'py-10 min-h-[160px]' : 'absolute'"
     >
       <template v-if="showRetry && src">
         <ImageOff class="w-5 h-5 opacity-60" />

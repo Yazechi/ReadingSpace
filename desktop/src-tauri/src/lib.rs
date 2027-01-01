@@ -78,6 +78,16 @@ fn get_image_proxy_port() -> u16 {
 }
 
 #[tauri::command]
+fn get_image_cache_size() -> u64 {
+    proxy::get_image_cache_size()
+}
+
+#[tauri::command]
+fn clear_image_cache() -> u64 {
+    proxy::clear_image_cache()
+}
+
+#[tauri::command]
 fn get_sync_server_port() -> u16 {
     sync::get_port()
 }
@@ -220,6 +230,9 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
+            if let Ok(dir) = storage::get_data_dir(app.handle()) {
+                proxy::set_cache_dir(dir.join("image_cache"));
+            }
             proxy::spawn_image_proxy();
             sync::spawn_sync_server(app.handle().clone());
             Ok(())
@@ -238,6 +251,8 @@ pub fn run() {
             export_backup,
             import_backup,
             get_image_proxy_port,
+            get_image_cache_size,
+            clear_image_cache,
             get_sync_server_port,
             list_sources,
             check_source_health,

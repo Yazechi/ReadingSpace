@@ -45,6 +45,14 @@ const DEFAULT_SOURCES: SourceInfo[] = [
     referer: "https://mangakatana.com/",
   },
   {
+    id: "mangapill",
+    name: "MangaPill",
+    mediaType: "manga",
+    baseUrl: "https://mangapill.com",
+    status: "unknown",
+    referer: "https://mangapill.com/",
+  },
+  {
     id: "mangadex",
     name: "MangaDex",
     mediaType: "manga",
@@ -68,6 +76,14 @@ const DEFAULT_SOURCES: SourceInfo[] = [
     status: "unknown",
     isDefault: true,
     referer: "https://novelbuddy.me/",
+  },
+  {
+    id: "freewebnovel",
+    name: "FreeWebNovel",
+    mediaType: "novel",
+    baseUrl: "https://freewebnovel.com",
+    status: "unknown",
+    referer: "https://freewebnovel.com/",
   },
   {
     id: "gutendex",
@@ -107,10 +123,22 @@ const DEFAULT_ACHIEVEMENTS: Achievement[] = [
   { id: "first-chapter", title: "First Chapter", description: "Complete your first chapter", progress: 0, target: 1 },
   { id: "bookworm-10", title: "Avid Reader", description: "Complete 10 chapters", progress: 0, target: 10 },
   { id: "bookworm-50", title: "Marathoner", description: "Complete 50 chapters", progress: 0, target: 50 },
+  { id: "bookworm-100", title: "Centurion", description: "Complete 100 chapters", progress: 0, target: 100 },
+  { id: "bookworm-250", title: "Archivist", description: "Complete 250 chapters", progress: 0, target: 250 },
   { id: "pages-100", title: "Page Turner", description: "Read 100 pages", progress: 0, target: 100 },
-  { id: "pages-500", title: "Archive Diver", description: "Read 500 pages", progress: 0, target: 500 },
+  { id: "pages-500", title: "Ink Explorer", description: "Read 500 pages", progress: 0, target: 500 },
+  { id: "pages-1000", title: "Thousand Panels", description: "Read 1,000 pages", progress: 0, target: 1000 },
+  { id: "pages-5000", title: "Panel Master", description: "Read 5,000 pages", progress: 0, target: 5000 },
   { id: "collector-5", title: "Curator", description: "Add 5 series to your library", progress: 0, target: 5 },
+  { id: "collector-20", title: "Librarian", description: "Add 20 series to your library", progress: 0, target: 20 },
+  { id: "collector-50", title: "Grand Shelf", description: "Add 50 series to your library", progress: 0, target: 50 },
+  { id: "favorites-5", title: "Inner Circle", description: "Favorite 5 series in your library", progress: 0, target: 5 },
+  { id: "dual-reader", title: "Both Worlds", description: "Save both a manga and a light novel", progress: 0, target: 2 },
+  { id: "offline-5", title: "Offline Ready", description: "Download 5 chapters for offline reading", progress: 0, target: 5 },
+  { id: "collections-5", title: "Shelf Organizer", description: "Maintain 5 collections", progress: 0, target: 5 },
+  { id: "streak-3", title: "Three-Day Flow", description: "Read on 3 consecutive days", progress: 0, target: 3 },
   { id: "streak-7", title: "Consistent Reader", description: "Maintain a 7-day reading streak", progress: 0, target: 7 },
+  { id: "streak-30", title: "Unbroken Habit", description: "Maintain a 30-day reading streak", progress: 0, target: 30 },
 ];
 
 function todayIso(): string {
@@ -201,12 +229,13 @@ export const useAppStore = defineStore("app", () => {
     defaultNovelFont: "literata",
     incognito: false,
     deviceId: typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : "desktop-local",
-    deviceName: "ReadingSpace Desktop",
+    deviceName: "Kotoma Desktop",
     dataSaver: false,
   });
 
   const downloads = ref<DownloadItem[]>([]);
   const downloadsSizeBytes = ref<number>(0);
+  const imageCacheSizeBytes = ref<number>(0);
   const sources = ref<SourceInfo[]>(DEFAULT_SOURCES.map((s) => ({ ...s })));
   const imageProxyPort = ref<number>(0);
   const syncServerPort = ref<number>(0);
@@ -246,7 +275,7 @@ export const useAppStore = defineStore("app", () => {
     }
   }
 
-  function proxiedImageUrl(url: string | undefined, referer?: string): string {
+  function proxiedImageUrl(url: string | undefined, referer?: string, maxWidth = 0): string {
     if (!url) return "";
     if (
       url.startsWith("data:") ||
@@ -258,9 +287,15 @@ export const useAppStore = defineStore("app", () => {
       return url;
     }
     if (isTauri() && imageProxyPort.value > 0) {
-      return `http://127.0.0.1:${imageProxyPort.value}/img?url=${encodeURIComponent(
-        url
-      )}&referer=${encodeURIComponent(referer || "")}`;
+      const params = [
+        `url=${encodeURIComponent(url)}`,
+        `referer=${encodeURIComponent(referer || "")}`,
+      ];
+      if (settings.value.dataSaver) {
+        params.push("saver=1");
+        if (maxWidth > 0) params.push(`w=${Math.round(maxWidth)}`);
+      }
+      return `http://127.0.0.1:${imageProxyPort.value}/img?${params.join("&")}`;
     }
     return url;
   }
@@ -268,15 +303,32 @@ export const useAppStore = defineStore("app", () => {
   function syncAchievementTargets(silent = false) {
     const data = achievements.value;
     const libCount = library.value.series.length;
+    const favCount = library.value.series.filter((s) => s.favorite).length;
+    const hasManga = library.value.series.some((s) => s.mediaType === "manga") ? 1 : 0;
+    const hasNovel = library.value.series.some((s) => s.mediaType === "novel") ? 1 : 0;
+    const offlineCount = downloads.value.filter((d) => d.status === "completed").length;
+    const colCount = library.value.collections.length;
 
     const targets: Record<string, number> = {
       "first-chapter": data.chaptersRead,
       "bookworm-10": data.chaptersRead,
       "bookworm-50": data.chaptersRead,
+      "bookworm-100": data.chaptersRead,
+      "bookworm-250": data.chaptersRead,
       "pages-100": data.pagesRead,
       "pages-500": data.pagesRead,
+      "pages-1000": data.pagesRead,
+      "pages-5000": data.pagesRead,
       "collector-5": libCount,
+      "collector-20": libCount,
+      "collector-50": libCount,
+      "favorites-5": favCount,
+      "dual-reader": hasManga + hasNovel,
+      "offline-5": offlineCount,
+      "collections-5": colCount,
+      "streak-3": data.streakDays,
       "streak-7": data.streakDays,
+      "streak-30": data.streakDays,
     };
 
     for (const ach of data.unlocked) {
@@ -344,6 +396,7 @@ export const useAppStore = defineStore("app", () => {
         // Optional
       }
 
+      await refreshImageCacheSize();
       await fetchSources();
     } else {
       library.value = safeJsonParse<LibraryData>(localStorage.getItem("rs_library"), library.value);
@@ -899,6 +952,29 @@ export const useAppStore = defineStore("app", () => {
     );
   }
 
+  async function refreshImageCacheSize() {
+    if (isTauri()) {
+      try {
+        const bytes = await invoke<number>("get_image_cache_size");
+        if (typeof bytes === "number") imageCacheSizeBytes.value = bytes;
+      } catch {
+        // Optional
+      }
+    }
+  }
+
+  async function clearImageCache() {
+    if (isTauri()) {
+      try {
+        await invoke<number>("clear_image_cache");
+        imageCacheSizeBytes.value = 0;
+        showToast("Cleared cached images", "success");
+      } catch (e) {
+        showToast(`Failed to clear image cache: ${String(e)}`, "error");
+      }
+    }
+  }
+
   async function refreshDownloadsSize() {
     if (isTauri()) {
       try {
@@ -985,7 +1061,7 @@ export const useAppStore = defineStore("app", () => {
           updatedAt: Date.now(),
         };
       }
-      showToast("Offline downloads require the ReadingSpace desktop runtime", "info");
+      showToast("Offline downloads require the Kotoma desktop runtime", "info");
       return null;
     }
   }
@@ -1098,7 +1174,7 @@ export const useAppStore = defineStore("app", () => {
       const blob = new Blob([payload], { type: "application/json" });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
-      const filename = `readingspace-backup-${todayIso()}.json`;
+      const filename = `kotoma-backup-${todayIso()}.json`;
       a.href = url;
       a.download = filename;
       a.click();
@@ -1174,6 +1250,7 @@ export const useAppStore = defineStore("app", () => {
     settings,
     downloads,
     downloadsSizeBytes,
+    imageCacheSizeBytes,
     sources,
     imageProxyPort,
     syncServerPort,
@@ -1217,6 +1294,8 @@ export const useAppStore = defineStore("app", () => {
     getChapterContent,
     getDownloadForChapter,
     refreshDownloadsSize,
+    refreshImageCacheSize,
+    clearImageCache,
     downloadChapter,
     toggleDownloadPause,
     deleteChapterDownload,

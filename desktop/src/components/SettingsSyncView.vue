@@ -2,6 +2,7 @@
 import {
   CheckCircle2,
   Download,
+  ExternalLink,
   FileArchive,
   HelpCircle,
   Loader2,
@@ -11,8 +12,9 @@ import {
   Wifi,
   WifiOff,
 } from "lucide-vue-next";
-import { computed, ref } from "vue";
-import { normalizeSourceStatus, useAppStore } from "../stores/app";
+import { openUrl } from "@tauri-apps/plugin-opener";
+import { computed, onMounted, ref } from "vue";
+import { isTauri, normalizeSourceStatus, useAppStore } from "../stores/app";
 import type {
   AppTheme,
   MangaReaderMode,
@@ -90,6 +92,32 @@ const importingBackup = ref(false);
 
 // Source health
 const checkingSources = ref(false);
+const clearingCache = ref(false);
+
+function formatCacheSize(bytes: number): string {
+  if (!bytes || bytes <= 0) return "0 B";
+  const units = ["B", "KB", "MB", "GB"];
+  let val = bytes;
+  let i = 0;
+  while (val >= 1024 && i < units.length - 1) {
+    val /= 1024;
+    i += 1;
+  }
+  return `${val.toFixed(i === 0 ? 0 : 1)} ${units[i]}`;
+}
+
+async function handleClearImageCache() {
+  clearingCache.value = true;
+  try {
+    await store.clearImageCache();
+  } finally {
+    clearingCache.value = false;
+  }
+}
+
+onMounted(() => {
+  store.refreshImageCacheSize();
+});
 
 const lastSyncLabel = computed(() => {
   if (!store.lastSyncedAt) return "Never synced";
@@ -218,6 +246,18 @@ async function syncPeer(peer: PeerDevice) {
   }
 }
 
+async function openExternal(url: string) {
+  if (isTauri()) {
+    try {
+      await openUrl(url);
+      return;
+    } catch {
+      // Fallback below
+    }
+  }
+  window.open(url, "_blank", "noopener,noreferrer");
+}
+
 async function handleExportBackup() {
   exporting.value = true;
   try {
@@ -332,13 +372,30 @@ async function handleImportBackup() {
             <div class="py-3.5 flex items-center justify-between gap-4">
               <div>
                 <p class="text-[13px] font-medium text-[var(--text-primary)]">Data Saver</p>
-                <p class="text-xs text-[var(--text-muted)]">Request compressed manga pages when sources support it</p>
+                <p class="text-xs text-[var(--text-muted)]">Downscale and compress covers and manga pages locally via the proxy to cut bandwidth and speed up loading</p>
               </div>
               <ToggleSquash
                 :model-value="store.settings.dataSaver"
                 label="Data Saver"
                 @update:model-value="toggleDataSaver"
               />
+            </div>
+
+            <div class="py-3.5 flex items-center justify-between gap-4">
+              <div>
+                <p class="text-[13px] font-medium text-[var(--text-primary)]">Image Disk Cache</p>
+                <p class="text-xs text-[var(--text-muted)]">
+                  Cached covers and pages on disk ({{ formatCacheSize(store.imageCacheSizeBytes) }}) for faster reloads
+                </p>
+              </div>
+              <button
+                type="button"
+                :disabled="clearingCache || store.imageCacheSizeBytes === 0"
+                @click="handleClearImageCache"
+                class="h-8 px-3 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:border-[var(--border-strong)] text-xs font-medium text-[var(--text-primary)] btn-momentum disabled:opacity-45"
+              >
+                {{ clearingCache ? 'Clearing...' : 'Clear Cache' }}
+              </button>
             </div>
 
             <div class="py-3.5 flex items-center justify-between gap-4">
@@ -526,7 +583,7 @@ async function handleImportBackup() {
             <div>
               <h2 class="text-[13px] font-semibold text-[var(--text-primary)]">LAN / Wi-Fi Sync</h2>
               <p class="text-xs text-[var(--text-muted)] mt-0.5">
-                Peer-to-peer delta sync with ReadingSpace on Android without a central server.
+                Peer-to-peer delta sync with Kotoma on Android without a central server.
               </p>
             </div>
             <button
@@ -619,13 +676,13 @@ async function handleImportBackup() {
             <div class="py-3.5 space-y-2.5">
               <div>
                 <p class="text-[13px] font-medium text-[var(--text-primary)]">Import Archive</p>
-                <p class="text-xs text-[var(--text-muted)]">Restore state from an existing ReadingSpace backup file</p>
+                <p class="text-xs text-[var(--text-muted)]">Restore state from an existing Kotoma backup file</p>
               </div>
               <div class="flex items-center gap-2">
                 <input
                   v-model="backupImportPath"
                   type="text"
-                  placeholder="C:\Backups\readingspace-backup.zip"
+                  placeholder="C:\Backups\kotoma-backup.zip"
                   class="flex-1 h-8.5 px-3 rounded-lg text-xs font-mono bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-primary)]"
                 />
                 <button
@@ -638,6 +695,56 @@ async function handleImportBackup() {
                   <span>{{ importingBackup ? 'Restoring...' : 'Import Backup (.zip)' }}</span>
                 </button>
               </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- About & Credits -->
+        <section class="space-y-1">
+          <div class="pb-2 border-b border-[var(--border-hairline)]">
+            <h2 class="text-[13px] font-semibold text-[var(--text-primary)]">About Kotoma</h2>
+            <p class="text-xs text-[var(--text-muted)] mt-0.5">
+              From Japanese koto (word) and koma (comic panel). Built local-first with zero central servers.
+            </p>
+          </div>
+
+          <div class="divide-y divide-[var(--border-hairline)]">
+            <div class="py-3 flex items-center justify-between gap-4">
+              <div>
+                <p class="text-[13px] font-medium text-[var(--text-primary)]">Version</p>
+                <p class="text-xs text-[var(--text-muted)]">Desktop release (Tauri v2 / Vue 3 / Rust)</p>
+              </div>
+              <span class="font-mono text-xs text-[var(--text-secondary)]">v1.1.0</span>
+            </div>
+
+            <div class="py-3 flex items-center justify-between gap-4">
+              <div>
+                <p class="text-[13px] font-medium text-[var(--text-primary)]">Author</p>
+                <p class="text-xs text-[var(--text-muted)]">github.com/Yazechi</p>
+              </div>
+              <button
+                type="button"
+                @click="openExternal('https://github.com/Yazechi')"
+                class="h-8 px-3 inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:border-[var(--border-strong)] text-xs font-medium text-[var(--text-primary)] btn-momentum"
+              >
+                <span>Yazechi</span>
+                <ExternalLink class="w-3.5 h-3.5 text-[var(--text-muted)]" />
+              </button>
+            </div>
+
+            <div class="py-3 flex items-center justify-between gap-4">
+              <div>
+                <p class="text-[13px] font-medium text-[var(--text-primary)]">Source Repository</p>
+                <p class="text-xs text-[var(--text-muted)]">github.com/Yazechi/Kotoma</p>
+              </div>
+              <button
+                type="button"
+                @click="openExternal('https://github.com/Yazechi/Kotoma')"
+                class="h-8 px-3 inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:border-[var(--border-strong)] text-xs font-medium text-[var(--text-primary)] btn-momentum"
+              >
+                <span>Open GitHub</span>
+                <ExternalLink class="w-3.5 h-3.5 text-[var(--text-muted)]" />
+              </button>
             </div>
           </div>
         </section>
