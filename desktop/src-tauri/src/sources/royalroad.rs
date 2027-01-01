@@ -1,5 +1,6 @@
 use crate::models::{ChapterContent, MediaType, SourceChapter, SourceSeries};
 use crate::proxy::BROWSER_UA;
+use crate::sources::sanitize_novel_html;
 use anyhow::{anyhow, Result};
 use scraper::{Html, Selector};
 use std::time::Duration;
@@ -124,6 +125,10 @@ pub async fn get_chapter_content(chapter_id: &str) -> Result<ChapterContent> {
         .map(|el| el.inner_html())
         .ok_or_else(|| anyhow!("Unable to parse chapter content from Royal Road"))?;
 
+    let chapter_html = sanitize_novel_html(&chapter_html);
+    if chapter_html.is_empty() {
+        return Err(anyhow!("Chapter content was empty after cleaning."));
+    }
     Ok(ChapterContent {
         media_type: MediaType::Novel,
         pages: vec![],

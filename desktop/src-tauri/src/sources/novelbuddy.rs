@@ -1,5 +1,6 @@
 use crate::models::{BrowseFilters, ChapterContent, MediaType, SourceChapter, SourceSeries};
 use crate::proxy::BROWSER_UA;
+use crate::sources::{escape_html, sanitize_novel_html};
 use anyhow::{anyhow, Result};
 use serde_json::Value;
 use std::time::Duration;
@@ -256,16 +257,21 @@ pub async fn get_chapter_content(chapter_id: &str) -> Result<ChapterContent> {
         .as_str()
         .map(|s| s.trim_start_matches('/').to_string());
 
-    let html_content = if raw_content.contains("<p") {
-        raw_content.to_string()
+    let html_content = if raw_content.contains("<p") || raw_content.contains("<div") || raw_content.contains("<br") {
+        sanitize_novel_html(raw_content)
     } else {
         raw_content
             .split('\n')
             .map(str::trim)
             .filter(|line| !line.is_empty())
-            .map(|line| format!("<p>{}</p>", line))
+            .map(|line| format!("<p>{}</p>", escape_html(line)))
             .collect::<Vec<_>>()
             .join("\n")
+    };
+    let html_content = if html_content.trim().is_empty() {
+        return Err(anyhow!("NovelBuddy returned an empty chapter."));
+    } else {
+        html_content
     };
 
     Ok(ChapterContent {

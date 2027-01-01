@@ -1,5 +1,6 @@
 use crate::models::{ChapterContent, MediaType, SourceChapter, SourceSeries};
 use crate::proxy::BROWSER_UA;
+use crate::sources::sanitize_novel_html;
 use anyhow::{anyhow, Result};
 use scraper::{Html, Selector};
 use serde_json::Value;
@@ -116,6 +117,7 @@ pub async fn get_chapter_content(chapter_id: &str) -> Result<ChapterContent> {
         .map(|el| el.inner_html())
         .collect::<Vec<_>>()
         .join("\n");
+    let body = sanitize_novel_html(&body);
     if body.is_empty() {
         return Err(anyhow!("Could not parse Syosetu chapter text"));
     }

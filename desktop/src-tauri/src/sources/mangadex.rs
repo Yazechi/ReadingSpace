@@ -5,7 +5,7 @@ use std::error::Error as StdError;
 use std::time::Duration;
 
 const BASE_URL: &str = "https://api.mangadex.org";
-const USER_AGENT: &str = "ReadingSpace/1.0 (local-first desktop reader)";
+const USER_AGENT: &str = "Kotoma/1.1 (local-first desktop reader)";
 
 fn client() -> Result<reqwest::Client> {
     Ok(reqwest::Client::builder()

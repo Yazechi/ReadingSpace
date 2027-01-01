@@ -1,15 +1,25 @@
 use crate::models::{ChapterContent, MediaType, SourceChapter, SourceSeries};
 use crate::proxy::BROWSER_UA;
+use crate::sources::{sanitize_novel_html, slice_paragraphs};
 use anyhow::{anyhow, Result};
 use scraper::{Html, Selector};
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 pub const BASE_URL: &str = "https://standardebooks.org";
+const PARTS_PER_BOOK: usize = 8;
+
+static BOOK_CACHE: OnceLock<Mutex<HashMap<String, Vec<String>>>> = OnceLock::new();
+
+fn cache() -> &'static Mutex<HashMap<String, Vec<String>>> {
+    BOOK_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
 
 fn client() -> Result<reqwest::Client> {
     Ok(reqwest::Client::builder()
         .user_agent(BROWSER_UA)
-        .timeout(Duration::from_secs(15))
+        .timeout(Duration::from_secs(20))
         .build()?)
 }
 
@@ -85,32 +95,93 @@ pub async fn search(query: &str, page: u32) -> Result<Vec<SourceSeries>> {
 }
 
 pub async fn get_chapters(external_id: &str) -> Result<Vec<SourceChapter>> {
-    Ok(vec![SourceChapter {
-        id: format!("{}/text/single-page", external_id.trim_matches('/')),
-        number: "1".to_string(),
-        title: "Full Ebook".to_string(),
-        published_at: String::new(),
-        scanlator: "Standard Ebooks".to_string(),
-        external_url: None,
-    }])
+    let base = external_id.trim_matches('/');
+    Ok((1..=PARTS_PER_BOOK)
+        .map(|part| SourceChapter {
+            id: format!("{}/text/single-page|{}", base, part),
+            number: part.to_string(),
+            title: format!("Part {} of {}", part, PARTS_PER_BOOK),
+            published_at: "Public Domain".to_string(),
+            scanlator: "Standard Ebooks".to_string(),
+            external_url: None,
+        })
+        .collect())
 }
 
 pub async fn get_chapter_content(chapter_id: &str) -> Result<ChapterContent> {
-    let url = format!("{}/{}", BASE_URL, chapter_id.trim_start_matches('/'));
+    let (path, part) = if let Some((p, idx)) = chapter_id.split_once('|') {
+        (p.trim_start_matches('/').to_string(), idx.parse::<usize>().unwrap_or(1).clamp(1, PARTS_PER_BOOK))
+    } else {
+        (chapter_id.trim_start_matches('/').to_string(), 1)
+    };
+
+    if let Ok(guard) = cache().lock() {
+        if let Some(paras) = guard.get(&path) {
+            return Ok(ChapterContent {
+                media_type: MediaType::Novel,
+                pages: vec![],
+                html_content: Some(slice_paragraphs(paras, PARTS_PER_BOOK, part)),
+                referer: Some(format!("{}/", BASE_URL)),
+                next_chapter_id: if part < PARTS_PER_BOOK {
+                    Some(format!("{}|{}", path, part + 1))
+                } else {
+                    None
+                },
+                prev_chapter_id: if part > 1 {
+                    Some(format!("{}|{}", path, part - 1))
+                } else {
+                    None
+                },
+            });
+        }
+    }
+
+    let url = format!("{}/{}", BASE_URL, path);
     let html = client()?.get(&url).send().await?.text().await?;
-    let doc = Html::parse_document(&html);
-    let body = Selector::parse("body")
-        .ok()
-        .and_then(|s| doc.select(&s).next())
-        .map(|el| el.inner_html())
-        .ok_or_else(|| anyhow!("Could not load Standard Ebooks text"))?;
+    let paras = tokio::task::spawn_blocking(move || {
+        let doc = Html::parse_document(&html);
+        let body = Selector::parse("body")
+            .ok()
+            .and_then(|s| doc.select(&s).next())
+            .map(|el| el.inner_html())
+            .unwrap_or(html);
+        let cleaned = sanitize_novel_html(&body);
+        cleaned
+            .split('\n')
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .map(String::from)
+            .collect::<Vec<_>>()
+    })
+    .await
+    .map_err(|e| anyhow!("Failed to parse Standard Ebooks text: {}", e))?;
+
+    if paras.is_empty() {
+        return Err(anyhow!("Could not load Standard Ebooks text"));
+    }
+
+    let html_slice = slice_paragraphs(&paras, PARTS_PER_BOOK, part);
+    if let Ok(mut guard) = cache().lock() {
+        if guard.len() >= 4 {
+            guard.clear();
+        }
+        guard.insert(path.clone(), paras);
+    }
 
     Ok(ChapterContent {
         media_type: MediaType::Novel,
         pages: vec![],
-        html_content: Some(body),
+        html_content: Some(html_slice),
         referer: Some(format!("{}/", BASE_URL)),
-        next_chapter_id: None,
-        prev_chapter_id: None,
+        next_chapter_id: if part < PARTS_PER_BOOK {
+            Some(format!("{}|{}", path, part + 1))
+        } else {
+            None
+        },
+        prev_chapter_id: if part > 1 {
+            Some(format!("{}|{}", path, part - 1))
+        } else {
+            None
+        },
     })
 }
