@@ -1,9 +1,11 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import {
   ArrowLeft,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Keyboard,
   Maximize2,
   Pause,
   Play,
@@ -42,9 +44,15 @@ const loadError = ref<string | null>(null);
 const currentPage = ref(0);
 const showHud = ref(true);
 const showSettings = ref(false);
+const showChapterList = ref(false);
+const showShortcuts = ref(false);
 const shiftSpread = ref(false);
 const webtoonWidth = ref(820);
 const naturalLandscape = ref<Record<number, boolean>>({});
+const novelContainerRef = ref<HTMLElement | null>(null);
+const novelPagedRef = ref<HTMLElement | null>(null);
+const novelPageIndex = ref(0);
+const novelTotalPages = ref(1);
 
 // Novel settings
 const novelMode = ref<NovelReaderMode>(
@@ -58,7 +66,7 @@ const novelLineHeight = ref(props.series.readerOverride?.lineHeight || 1.78);
 const novelMeasure = ref(props.series.readerOverride?.measure || 68);
 const novelAlign = ref<"left" | "justify">(props.series.readerOverride?.textAlign || "left");
 const novelTheme = ref<NovelCanvasTheme>(
-  props.series.readerOverride?.novelTheme || "warm-paper"
+  props.series.readerOverride?.novelTheme || store.settings.defaultNovelTheme || "warm-paper"
 );
 
 // Manga mode
@@ -72,6 +80,8 @@ const ttsPaused = ref(false);
 const ttsRate = ref(1.0);
 const ttsSleepMin = ref<number | null>(null);
 let sleepTimer: number | null = null;
+let ttsChunks: string[] = [];
+let ttsChunkIdx = 0;
 
 const isNovel = computed(() => props.series.mediaType === "novel");
 
@@ -101,6 +111,46 @@ const novelFontFamilyCss = computed(() => {
   }
 });
 
+// Defensive client-side HTML sanitizer so WebView2 never crashes on malformed novel HTML
+const safeNovelHtml = computed(() => {
+  const raw = content.value?.htmlContent || "";
+  if (!raw) return "";
+  try {
+    const parser = new DOMParser();
+    const doc = parser.parseFromString(raw, "text/html");
+    const forbidden = doc.querySelectorAll(
+      "script, style, iframe, object, embed, svg, form, input, button, link, meta, noscript"
+    );
+    forbidden.forEach((el) => el.remove());
+    // Strip inline event handlers & broken relative images
+    doc.querySelectorAll("*").forEach((el) => {
+      for (const attr of Array.from(el.attributes)) {
+        const name = attr.name.toLowerCase();
+        if (name.startsWith("on") || name === "style" || (name === "href" && attr.value.toLowerCase().startsWith("javascript:"))) {
+          el.removeAttribute(attr.name);
+        }
+      }
+      if (el.tagName.toLowerCase() === "img") {
+        const src = el.getAttribute("src") || "";
+        if (!src.startsWith("http://") && !src.startsWith("https://")) {
+          el.remove();
+        }
+      }
+    });
+    return doc.body.innerHTML;
+  } catch {
+    return raw.replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  }
+});
+
+const novelReadingMinutes = computed(() => {
+  if (!isNovel.value || !content.value?.htmlContent) return 0;
+  const text = content.value.htmlContent.replace(/<[^>]+>/g, " ").trim();
+  const words = text ? text.split(/\s+/).length : 0;
+  if (words === 0) return 0;
+  return Math.max(1, Math.round(words / 230));
+});
+
 const currentIndex = computed(() =>
   props.allChapters.findIndex((c) => c.id === props.chapter.id)
 );
@@ -126,7 +176,6 @@ const currentSpreadPages = computed(() => {
     return [{ url: pages[idx], index: idx }];
   }
   const first = { url: pages[idx], index: idx };
-  // Cover exception unless shifted
   if ((idx === 0 && !shiftSpread.value) || naturalLandscape.value[idx]) {
     return [first];
   }
@@ -138,11 +187,40 @@ const currentSpreadPages = computed(() => {
   return [first, second];
 });
 
-function onImageLoad(index: number, e: Event) {
-  const img = e.target as HTMLImageElement | null;
-  if (img && img.naturalWidth > img.naturalHeight * 1.15) {
+// Preload upcoming manga pages in the background so page turns feel instant
+function preloadUpcomingPages(fromIdx: number) {
+  if (isNovel.value || !content.value?.pages?.length) return;
+  const pages = content.value.pages;
+  const ref = content.value.referer || props.series.referer;
+  for (let i = fromIdx + 1; i <= Math.min(pages.length - 1, fromIdx + 3); i++) {
+    const img = new Image();
+    img.referrerPolicy = "no-referrer";
+    img.src = store.proxiedImageUrl(pages[i], ref, 920);
+  }
+}
+
+function onImageLoaded(index: number, dims: { width: number; height: number }) {
+  if (dims.width > dims.height * 1.15) {
     naturalLandscape.value[index] = true;
   }
+}
+
+function recalcNovelPages() {
+  if (!isNovel.value || novelMode.value !== "novel-paged") return;
+  const el = novelPagedRef.value;
+  if (!el) return;
+  const step = Math.max(1, el.clientWidth);
+  novelTotalPages.value = Math.max(1, Math.ceil(el.scrollWidth / step));
+  novelPageIndex.value = Math.min(novelPageIndex.value, novelTotalPages.value - 1);
+}
+
+function goNovelPage(delta: number) {
+  const el = novelPagedRef.value;
+  if (!el) return;
+  recalcNovelPages();
+  const next = Math.max(0, Math.min(novelTotalPages.value - 1, novelPageIndex.value + delta));
+  novelPageIndex.value = next;
+  el.scrollTo({ left: next * el.clientWidth, behavior: "smooth" });
 }
 
 async function loadChapter(ch: SourceChapter) {
@@ -150,7 +228,9 @@ async function loadChapter(ch: SourceChapter) {
   loading.value = true;
   loadError.value = null;
   currentPage.value = 0;
+  novelPageIndex.value = 0;
   naturalLandscape.value = {};
+  showChapterList.value = false;
   try {
     content.value = await store.getChapterContent(
       props.series.id,
@@ -173,6 +253,13 @@ async function loadChapter(ch: SourceChapter) {
         false
       );
     }
+    await nextTick();
+    if (isNovel.value) {
+      novelContainerRef.value?.scrollTo({ top: 0 });
+      setTimeout(recalcNovelPages, 80);
+    } else {
+      preloadUpcomingPages(currentPage.value);
+    }
   } catch (e) {
     loadError.value = String(e);
   } finally {
@@ -187,6 +274,7 @@ function advance(step: number) {
   const next = Math.max(0, Math.min(total - 1, currentPage.value + delta));
   if (next !== currentPage.value) {
     currentPage.value = next;
+    preloadUpcomingPages(next);
     if (!props.incognito) {
       const done = next >= total - 1;
       store.updateChapterProgress(
@@ -214,6 +302,7 @@ function goNextPage() {
 function onScrub(e: Event) {
   const val = Number((e.target as HTMLInputElement).value);
   currentPage.value = val;
+  preloadUpcomingPages(val);
 }
 
 function markNovelComplete() {
@@ -239,11 +328,48 @@ function toggleFullscreen() {
   }
 }
 
-// TTS controls (Web Speech API)
+// TTS controls (chunked so Web Speech API never fails on long chapters)
 function stripHtml(html: string): string {
   const div = document.createElement("div");
   div.innerHTML = html;
   return (div.textContent || div.innerText || "").trim();
+}
+
+function splitIntoSpeechChunks(text: string, maxLen = 2800): string[] {
+  const sentences = text.split(/(?<=[.!?。！？])\s+/);
+  const chunks: string[] = [];
+  let buf = "";
+  for (const s of sentences) {
+    if (buf.length + s.length + 1 > maxLen && buf.length > 0) {
+      chunks.push(buf.trim());
+      buf = s;
+    } else {
+      buf = buf ? `${buf} ${s}` : s;
+    }
+  }
+  if (buf.trim()) chunks.push(buf.trim());
+  return chunks;
+}
+
+function speakCurrentChunk() {
+  if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
+  if (ttsChunkIdx >= ttsChunks.length) {
+    ttsActive.value = false;
+    ttsPaused.value = false;
+    return;
+  }
+  const utter = new SpeechSynthesisUtterance(ttsChunks[ttsChunkIdx]);
+  utter.rate = ttsRate.value;
+  utter.onend = () => {
+    if (!ttsActive.value) return;
+    ttsChunkIdx += 1;
+    speakCurrentChunk();
+  };
+  utter.onerror = () => {
+    ttsActive.value = false;
+    ttsPaused.value = false;
+  };
+  window.speechSynthesis.speak(utter);
 }
 
 function toggleTts() {
@@ -262,18 +388,14 @@ function toggleTts() {
     ttsPaused.value = false;
     return;
   }
-  const text = stripHtml(content.value?.htmlContent || "");
+  const text = stripHtml(safeNovelHtml.value);
   if (!text) return;
   synth.cancel();
-  const utter = new SpeechSynthesisUtterance(text);
-  utter.rate = ttsRate.value;
-  utter.onend = () => {
-    ttsActive.value = false;
-    ttsPaused.value = false;
-  };
-  synth.speak(utter);
+  ttsChunks = splitIntoSpeechChunks(text);
+  ttsChunkIdx = 0;
   ttsActive.value = true;
   ttsPaused.value = false;
+  speakCurrentChunk();
 }
 
 function stopTts() {
@@ -282,6 +404,8 @@ function stopTts() {
   }
   ttsActive.value = false;
   ttsPaused.value = false;
+  ttsChunks = [];
+  ttsChunkIdx = 0;
   if (sleepTimer) {
     window.clearTimeout(sleepTimer);
     sleepTimer = null;
@@ -301,12 +425,27 @@ function setSleepTimer(min: number | null) {
 
 function handleKeydown(e: KeyboardEvent) {
   if (e.key === "Escape") {
-    if (showSettings.value) showSettings.value = false;
+    if (showShortcuts.value) showShortcuts.value = false;
+    else if (showSettings.value) showSettings.value = false;
+    else if (showChapterList.value) showChapterList.value = false;
     else emit("close");
+    return;
+  }
+  if (e.key === "?") {
+    showShortcuts.value = !showShortcuts.value;
     return;
   }
   if (e.key.toLowerCase() === "f") {
     toggleFullscreen();
+    return;
+  }
+  if (isNovel.value && novelMode.value === "novel-paged") {
+    if (e.key === "ArrowRight" || e.key === " ") {
+      e.preventDefault();
+      goNovelPage(1);
+    } else if (e.key === "ArrowLeft") {
+      goNovelPage(-1);
+    }
     return;
   }
   if (!isNovel.value && mangaMode.value !== "webtoon") {
@@ -322,15 +461,20 @@ function handleKeydown(e: KeyboardEvent) {
 }
 
 watch(() => props.chapter.id, () => loadChapter(props.chapter));
+watch([novelMode, novelFontSize, novelLineHeight, novelMeasure, novelFont], () => {
+  nextTick(() => setTimeout(recalcNovelPages, 60));
+});
 
 onMounted(() => {
   loadChapter(props.chapter);
   window.addEventListener("keydown", handleKeydown);
+  window.addEventListener("resize", recalcNovelPages);
 });
 
 onUnmounted(() => {
   stopTts();
   window.removeEventListener("keydown", handleKeydown);
+  window.removeEventListener("resize", recalcNovelPages);
 });
 </script>
 
@@ -339,18 +483,50 @@ onUnmounted(() => {
     <!-- Top HUD -->
     <header
       v-show="showHud"
-      class="flex items-center justify-between px-4 h-12 bg-[#08090C]/90 backdrop-blur border-b border-white/10 z-20 clip-reveal"
+      class="flex items-center justify-between px-4 h-12 bg-[#08090C]/92 backdrop-blur border-b border-white/10 z-20 clip-reveal"
     >
       <div class="flex items-center gap-3 min-w-0">
-        <button @click="emit('close')" class="p-1.5 rounded-md hover:bg-white/10 btn-momentum" title="Back">
+        <button @click="emit('close')" class="p-1.5 rounded-md hover:bg-white/10 btn-momentum" title="Back (Esc)">
           <ArrowLeft class="w-4 h-4" />
         </button>
-        <div class="min-w-0">
+        <div class="min-w-0 relative">
           <p class="text-xs font-semibold truncate">{{ series.title }}</p>
-          <p class="text-[11px] text-zinc-400 truncate">
+          <button
+            v-if="allChapters.length > 1"
+            type="button"
+            @click.stop="showChapterList = !showChapterList; showSettings = false"
+            class="flex items-center gap-1 text-[11px] text-zinc-400 hover:text-zinc-200 truncate"
+          >
+            <span>
+              Ch. {{ chapter.number }}{{ chapter.title ? ` / ${chapter.title}` : '' }}
+              <template v-if="novelReadingMinutes > 0"> / {{ novelReadingMinutes }} min</template>
+            </span>
+            <ChevronDown class="w-3 h-3 shrink-0" />
+            <span v-if="incognito" class="ml-1.5 text-[#E5484D] font-mono">Incognito</span>
+          </button>
+          <p v-else class="text-[11px] text-zinc-400 truncate">
             Ch. {{ chapter.number }}{{ chapter.title ? ` / ${chapter.title}` : '' }}
+            <span v-if="novelReadingMinutes > 0"> / {{ novelReadingMinutes }} min</span>
             <span v-if="incognito" class="ml-2 text-[#E5484D] font-mono">Incognito</span>
           </p>
+
+          <!-- Chapter Picker Dropdown -->
+          <div
+            v-if="showChapterList"
+            @click.stop
+            class="absolute left-0 top-full mt-2 w-72 max-h-80 overflow-y-auto rounded-lg bg-[#111318] border border-white/12 shadow-2xl p-1 z-40"
+          >
+            <button
+              v-for="ch in allChapters"
+              :key="ch.id"
+              type="button"
+              @click="emit('change-chapter', ch); showChapterList = false"
+              class="w-full text-left px-2.5 py-2 rounded-md text-xs truncate transition-colors"
+              :class="ch.id === chapter.id ? 'bg-white/12 text-white font-semibold' : 'text-zinc-300 hover:bg-white/6'"
+            >
+              Ch. {{ ch.number }}{{ ch.title ? ` / ${ch.title}` : '' }}
+            </button>
+          </div>
         </div>
       </div>
 
@@ -380,11 +556,18 @@ onUnmounted(() => {
         >
           <Volume2 class="w-4 h-4" />
         </button>
+        <button
+          @click="showShortcuts = !showShortcuts"
+          class="p-1.5 rounded-md hover:bg-white/10 text-zinc-300 btn-momentum"
+          title="Keyboard shortcuts (?)"
+        >
+          <Keyboard class="w-4 h-4" />
+        </button>
         <button @click="toggleFullscreen" class="p-1.5 rounded-md hover:bg-white/10 text-zinc-300 btn-momentum" title="Fullscreen (F)">
           <Maximize2 class="w-4 h-4" />
         </button>
         <button
-          @click="showSettings = !showSettings"
+          @click="showSettings = !showSettings; showChapterList = false"
           :class="showSettings ? 'bg-white/15 text-white' : 'hover:bg-white/10 text-zinc-300'"
           class="p-1.5 rounded-md btn-momentum"
           title="Reader Settings"
@@ -393,6 +576,20 @@ onUnmounted(() => {
         </button>
       </div>
     </header>
+
+    <!-- Keyboard Shortcuts Popover -->
+    <div
+      v-if="showShortcuts"
+      class="absolute top-14 right-14 z-30 w-64 p-4 rounded-xl bg-[#111318] text-zinc-100 border border-white/12 shadow-2xl space-y-2 text-xs"
+      @click.stop
+    >
+      <p class="font-semibold text-zinc-200 mb-2">Keyboard Shortcuts</p>
+      <div class="flex justify-between text-zinc-400"><span>Previous / Next page</span><span class="font-mono text-zinc-200">← / →</span></div>
+      <div class="flex justify-between text-zinc-400"><span>Advance page</span><span class="font-mono text-zinc-200">Space</span></div>
+      <div class="flex justify-between text-zinc-400"><span>Toggle fullscreen</span><span class="font-mono text-zinc-200">F</span></div>
+      <div class="flex justify-between text-zinc-400"><span>Shortcuts panel</span><span class="font-mono text-zinc-200">?</span></div>
+      <div class="flex justify-between text-zinc-400"><span>Close reader</span><span class="font-mono text-zinc-200">Esc</span></div>
+    </div>
 
     <!-- Reader Settings Popover -->
     <div
@@ -428,6 +625,16 @@ onUnmounted(() => {
         <div v-if="mangaMode === 'webtoon'" class="space-y-1">
           <label class="text-[11px] text-zinc-400">Strip Width: {{ webtoonWidth }}px</label>
           <input v-model.number="webtoonWidth" type="range" min="480" max="1280" step="20" class="w-full accent-[#E5484D]" />
+        </div>
+        <div class="flex items-center justify-between pt-2 border-t border-white/10 text-xs text-zinc-300">
+          <span>Data Saver (compressed)</span>
+          <button
+            @click="store.settings.dataSaver = !store.settings.dataSaver; store.persistSettings()"
+            :class="store.settings.dataSaver ? 'bg-[#E5484D] text-white' : 'bg-white/10 text-zinc-300'"
+            class="px-2.5 py-1 rounded text-[11px]"
+          >
+            {{ store.settings.dataSaver ? 'On' : 'Off' }}
+          </button>
         </div>
       </template>
 
@@ -504,7 +711,7 @@ onUnmounted(() => {
     <!-- TTS Mini Bar -->
     <div
       v-if="isNovel && ttsActive"
-      class="absolute bottom-4 left-1/2 -translate-x-1/2 z-30 flex items-center gap-3 px-4 py-2 rounded-full bg-[#111318] border border-white/15 shadow-2xl text-xs"
+      class="absolute bottom-14 left-1/2 -translate-x-1/2 z-30 flex items-center gap-3 px-4 py-2 rounded-full bg-[#111318] border border-white/15 shadow-2xl text-xs"
       @click.stop
     >
       <button @click="toggleTts" class="p-1.5 rounded-full bg-[#4C72FF] text-white btn-momentum">
@@ -531,12 +738,12 @@ onUnmounted(() => {
     </div>
 
     <!-- Main Canvas -->
-    <main class="flex-1 overflow-y-auto relative flex items-center justify-center" @click="showHud = !showHud; showSettings = false">
+    <main class="flex-1 min-h-0 overflow-y-auto relative flex items-center justify-center" @click="showHud = !showHud; showSettings = false; showChapterList = false; showShortcuts = false">
       <div v-if="loading" class="text-sm text-zinc-400">Loading chapter...</div>
 
       <div v-else-if="loadError" class="max-w-md text-center space-y-3 p-6">
         <p class="text-sm text-[#E5484D] font-medium">Unable to load chapter</p>
-        <p class="text-xs text-zinc-400">{{ loadError }}</p>
+        <p class="text-xs text-zinc-400 break-words">{{ loadError }}</p>
         <button @click.stop="loadChapter(chapter)" class="px-4 py-1.5 rounded-lg bg-[#E5484D] text-white text-xs font-medium btn-momentum">
           Retry
         </button>
@@ -544,13 +751,18 @@ onUnmounted(() => {
 
       <!-- Manga Engine -->
       <template v-else-if="content && !isNovel">
-        <div v-if="mangaMode === 'webtoon'" class="w-full mx-auto flex flex-col items-center py-2">
-          <div :style="{ width: `min(100%, ${webtoonWidth}px)` }">
+        <div v-if="mangaMode === 'webtoon'" class="w-full h-full overflow-y-auto flex flex-col items-center py-2">
+          <div :style="{ width: `min(100%, ${webtoonWidth}px)` }" class="flex flex-col">
             <ProxiedImage
               v-for="(src, idx) in content.pages"
-              :key="idx"
+              :key="`${chapter.id}-${idx}`"
               :src="src"
               :referer="content.referer || series.referer"
+              :auto-height="true"
+              :show-retry="true"
+              :eager="true"
+              :max-width="960"
+              :alt="`Page ${idx + 1}`"
               class="w-full block"
               img-class="w-full h-auto block"
             />
@@ -577,33 +789,49 @@ onUnmounted(() => {
           ></div>
 
           <div
-            class="h-full max-w-full flex items-center justify-center gap-0.5"
+            class="h-full w-full flex items-center justify-center gap-0.5"
             :class="mangaMode === 'paged-rtl' && currentSpreadPages.length === 2 ? 'flex-row-reverse' : 'flex-row'"
           >
-            <img
+            <div
               v-for="p in currentSpreadPages"
-              :key="p.index"
-              :src="store.proxiedImageUrl(p.url, content.referer || series.referer)"
-              @load="onImageLoad(p.index, $event)"
-              class="max-h-full max-w-full object-contain"
-              :class="currentSpreadPages.length === 2 ? 'max-w-[49vw]' : ''"
-            />
+              :key="`${chapter.id}-${p.index}`"
+              class="h-full flex items-center justify-center"
+              :class="currentSpreadPages.length === 2 ? 'w-[49vw]' : 'w-full'"
+            >
+              <ProxiedImage
+                :src="p.url"
+                :referer="content.referer || series.referer"
+                :show-retry="true"
+                :eager="true"
+                :max-width="currentSpreadPages.length === 2 ? 780 : 1080"
+                :alt="`Page ${p.index + 1}`"
+                img-class="w-full h-full object-contain"
+                @loaded="(dims) => onImageLoaded(p.index, dims)"
+              />
+            </div>
           </div>
         </div>
       </template>
 
       <!-- Light Novel Engine -->
       <template v-else-if="content && isNovel">
-        <div :class="novelThemeClasses" class="w-full h-full overflow-y-auto px-6 py-12" @click.stop="showHud = !showHud; showSettings = false">
+        <!-- Paginated Book Mode -->
+        <div
+          v-if="novelMode === 'novel-paged'"
+          ref="novelPagedRef"
+          :class="novelThemeClasses"
+          class="w-full h-full overflow-x-hidden overflow-y-hidden px-10 py-10"
+          @click.stop="showHud = !showHud; showSettings = false; showChapterList = false"
+        >
           <div
-            class="mx-auto"
+            class="h-full"
             :style="{
-              maxWidth: novelMode === 'novel-paged' ? 'none' : `${novelMeasure}ch`,
-              columnWidth: novelMode === 'novel-paged' ? `${Math.round(novelMeasure * 0.72)}ch` : undefined,
-              columnGap: novelMode === 'novel-paged' ? '4rem' : undefined,
+              columnWidth: `${Math.round(novelMeasure * 0.68)}ch`,
+              columnGap: '4.5rem',
+              columnFill: 'auto',
             }"
           >
-            <h1 class="text-2xl font-semibold mb-8" :style="{ fontFamily: novelFontFamilyCss }">
+            <h1 class="text-2xl font-semibold mb-6 break-after-avoid" :style="{ fontFamily: novelFontFamilyCss }">
               {{ chapter.title || `Chapter ${chapter.number}` }}
             </h1>
             <article
@@ -614,7 +842,35 @@ onUnmounted(() => {
                 lineHeight: novelLineHeight,
                 textAlign: novelAlign,
               }"
-              v-html="content.htmlContent"
+              v-html="safeNovelHtml"
+            ></article>
+          </div>
+        </div>
+
+        <!-- Continuous Scroll Mode -->
+        <div
+          v-else
+          ref="novelContainerRef"
+          :class="novelThemeClasses"
+          class="w-full h-full overflow-y-auto px-6 py-12"
+          @click.stop="showHud = !showHud; showSettings = false; showChapterList = false"
+        >
+          <div class="mx-auto" :style="{ maxWidth: `${novelMeasure}ch` }">
+            <h1 class="text-2xl font-semibold mb-2" :style="{ fontFamily: novelFontFamilyCss }">
+              {{ chapter.title || `Chapter ${chapter.number}` }}
+            </h1>
+            <p v-if="novelReadingMinutes > 0" class="text-xs opacity-55 mb-8">
+              {{ series.title }} / Est. {{ novelReadingMinutes }} min read
+            </p>
+            <article
+              class="space-y-4 select-text"
+              :style="{
+                fontFamily: novelFontFamilyCss,
+                fontSize: `${novelFontSize}px`,
+                lineHeight: novelLineHeight,
+                textAlign: novelAlign,
+              }"
+              v-html="safeNovelHtml"
             ></article>
 
             <div class="mt-14 pt-6 border-t border-current/15 flex items-center justify-between gap-3">
@@ -644,10 +900,32 @@ onUnmounted(() => {
       </template>
     </main>
 
+    <!-- Bottom HUD (Novel Paginated) -->
+    <footer
+      v-show="showHud && content && isNovel && novelMode === 'novel-paged'"
+      class="flex items-center justify-between gap-4 px-4 h-12 bg-[#08090C]/92 backdrop-blur border-t border-white/10 text-xs"
+      @click.stop
+    >
+      <button @click="goNovelPage(-1)" :disabled="novelPageIndex <= 0" class="flex items-center gap-1 px-2.5 py-1 rounded hover:bg-white/10 disabled:opacity-40 btn-momentum">
+        <ChevronLeft class="w-4 h-4" /> Prev
+      </button>
+      <span class="font-mono text-zinc-300">
+        Page {{ novelPageIndex + 1 }} / {{ novelTotalPages }}
+      </span>
+      <div class="flex items-center gap-2">
+        <button @click="markNovelComplete" class="px-2.5 py-1 rounded bg-[#4C72FF] text-white text-[11px] font-medium">
+          Mark Read
+        </button>
+        <button @click="goNovelPage(1)" :disabled="novelPageIndex >= novelTotalPages - 1" class="flex items-center gap-1 px-2.5 py-1 rounded hover:bg-white/10 disabled:opacity-40 btn-momentum">
+          Next <ChevronRight class="w-4 h-4" />
+        </button>
+      </div>
+    </footer>
+
     <!-- Bottom HUD Scrubber (Manga Paged / Spread) -->
     <footer
       v-show="showHud && content && !isNovel && mangaMode !== 'webtoon'"
-      class="flex items-center gap-4 px-4 h-12 bg-[#08090C]/90 backdrop-blur border-t border-white/10 text-xs"
+      class="flex items-center gap-4 px-4 h-12 bg-[#08090C]/92 backdrop-blur border-t border-white/10 text-xs"
       @click.stop
     >
       <button @click="goPrevPage" class="flex items-center gap-1 px-2.5 py-1 rounded hover:bg-white/10 btn-momentum">

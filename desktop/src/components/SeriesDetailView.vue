@@ -38,6 +38,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: "back"): void;
   (e: "open-chapter", series: Series, chapter: SourceChapter, allChapters: SourceChapter[], incognito?: boolean): void;
+  (e: "search-elsewhere", title: string): void;
 }>();
 
 const store = useAppStore();
@@ -640,6 +641,16 @@ onBeforeUnmount(() => {
                   </button>
                 </div>
               </div>
+
+              <button
+                type="button"
+                @click="emit('search-elsewhere', display.title)"
+                title="Search this title across all other sources"
+                class="h-8.5 px-3 inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:border-[var(--border-strong)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] btn-momentum"
+              >
+                <Search class="w-3.5 h-3.5" />
+                <span>Other Sources</span>
+              </button>
 
               <HoldToConfirmButton
                 v-if="inLibrary"

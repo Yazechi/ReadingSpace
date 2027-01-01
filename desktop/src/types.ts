@@ -90,6 +90,7 @@ export interface SettingsData {
   theme: AppTheme;
   defaultMangaMode: MangaReaderMode;
   defaultNovelMode: NovelReaderMode;
+  defaultNovelTheme?: NovelCanvasTheme;
   defaultNovelFont?: NovelFontFamily;
   incognito: boolean;
   deviceId: string;

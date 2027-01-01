@@ -17,6 +17,7 @@ const store = useAppStore();
 const activeTab = ref<TabId>("library");
 const selectedSeries = ref<Series | null>(null);
 const previewSeries = ref<SourceSeries | null>(null);
+const browseInitialQuery = ref<string>("");
 const readingState = ref<{
   series: Series;
   chapter: SourceChapter;
@@ -82,6 +83,12 @@ function switchTab(tab: TabId) {
   clearDetail();
   activeTab.value = tab;
 }
+
+function searchElsewhere(title: string) {
+  clearDetail();
+  browseInitialQuery.value = title;
+  activeTab.value = "browse";
+}
 </script>
 
 <template>
@@ -97,6 +104,7 @@ function switchTab(tab: TabId) {
           :source-series="previewSeries"
           @back="clearDetail"
           @open-chapter="openChapter"
+          @search-elsewhere="searchElsewhere"
         />
         <LibraryView
           v-else-if="activeTab === 'library'"
@@ -114,6 +122,8 @@ function switchTab(tab: TabId) {
         <BrowseView
           v-else-if="activeTab === 'browse'"
           key="tab:browse"
+          :initial-query="browseInitialQuery"
+          @consumed-initial-query="browseInitialQuery = ''"
           @select-source-series="previewBrowseSeries"
         />
         <DownloadsView

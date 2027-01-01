@@ -22,8 +22,13 @@ import ProxiedImage from "./ui/ProxiedImage.vue";
 import TapPillGlide from "./ui/TapPillGlide.vue";
 import ToggleSquash from "./ui/ToggleSquash.vue";
 
+const props = defineProps<{
+  initialQuery?: string;
+}>();
+
 const emit = defineEmits<{
   (e: "select-source-series", series: SourceSeries): void;
+  (e: "consumed-initial-query"): void;
 }>();
 
 const store = useAppStore();
@@ -321,7 +326,14 @@ onMounted(() => {
     || store.sources.find((s) => s.isDefault)
     || store.sources[0];
   if (def) selectedSource.value = def.id;
-  loadPopular(true);
+  if (props.initialQuery?.trim()) {
+    query.value = props.initialQuery.trim();
+    searchScope.value = "all";
+    emit("consumed-initial-query");
+    runSearch(true);
+  } else {
+    loadPopular(true);
+  }
 });
 </script>
 
