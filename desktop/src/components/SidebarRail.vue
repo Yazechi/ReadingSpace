@@ -87,18 +87,15 @@ function selectTheme(id: AppTheme) {
         <div v-if="!collapsed" class="flex items-center gap-2.5 min-w-0">
           <svg
             viewBox="0 0 24 24"
-            class="w-[18px] h-[18px] text-[var(--accent-primary)] shrink-0"
+            class="w-[19px] h-[19px] shrink-0"
             fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
           >
-            <path d="M2 5.5A2.5 2.5 0 0 1 4.5 3H12v17H4.5A2.5 2.5 0 0 0 2 22V5.5Z" />
-            <path d="M22 5.5A2.5 2.5 0 0 0 19.5 3H12v17h7.5a2.5 2.5 0 0 1 2.5 2V5.5Z" />
+            <path d="M3 6.5 12 9v10.5L3 17V6.5Z" fill="var(--text-primary)" />
+            <path d="M21 6.5 12 9v10.5L21 17V6.5Z" fill="var(--text-primary)" opacity="0.82" />
+            <path d="M15.5 5.5 18.5 4.8v6.7l-1.5-1.1-1.5 1.1V5.5Z" fill="var(--accent-primary)" />
           </svg>
           <span class="text-[13.5px] font-semibold tracking-[-0.02em] text-[var(--text-primary)] truncate">
-            ReadingSpace
+            Kotoma
           </span>
         </div>
 
