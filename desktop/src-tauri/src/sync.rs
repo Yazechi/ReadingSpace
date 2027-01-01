@@ -36,7 +36,7 @@ pub async fn broadcast_presence(device_id: String, device_name: String) -> anyho
     let socket = UdpSocket::bind("0.0.0.0:0").await?;
     socket.set_broadcast(true)?;
     let payload = serde_json::json!({
-        "app": "readingspace",
+        "app": "kotoma",
         "deviceId": device_id,
         "deviceName": device_name,
         "port": get_port()
@@ -61,7 +61,7 @@ pub async fn discover_peers(timeout_ms: u64) -> Vec<PeerDevice> {
         match tokio::time::timeout(remaining, socket.recv_from(&mut buf)).await {
             Ok(Ok((len, addr))) => {
                 if let Ok(val) = serde_json::from_slice::<serde_json::Value>(&buf[..len]) {
-                    if val["app"].as_str() == Some("readingspace") {
+                    if matches!(val["app"].as_str(), Some("kotoma") | Some("readingspace")) {
                         let device_id = val["deviceId"].as_str().unwrap_or_default().to_string();
                         let device_name = val["deviceName"].as_str().unwrap_or("Peer").to_string();
                         let port = val["port"].as_u64().unwrap_or(48292) as u16;
@@ -153,7 +153,7 @@ pub fn spawn_sync_server(app: AppHandle) {
                         .to_string()
                     }
                 } else {
-                    serde_json::json!({ "status": "ok", "app": "readingspace" }).to_string()
+                    serde_json::json!({ "status": "ok", "app": "kotoma" }).to_string()
                 };
 
                 let resp = format!(

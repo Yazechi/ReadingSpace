@@ -1,4 +1,4 @@
-# ReadingSpace Architecture
+# Kotoma Architecture
 
 ## Monorepo Layout
 - `desktop/` — Tauri v2 Desktop App (Rust `src-tauri/` + Vue 3 + TypeScript + Tailwind CSS `src/`)
@@ -6,7 +6,7 @@
 - `shared/` — Shared JSON data schemas & sync protocol specification
 - `.github/workflows/` — CI/CD & GitHub Release automation (Windows `.msi`/`.exe` + Android `.apk`)
 
-## Local-First Storage Schema (`<app_data>/readingspace/`)
+## Local-First Storage Schema (`<app_data>/kotoma/`)
 - `library.json` — Series metadata, collections/tags, favorite status, per-series reader overrides
 - `progress.json` — Chapter/page/scroll progress & reading history timestamps
 - `achievements.json` — Local reading stats, streaks, and unlocked achievements

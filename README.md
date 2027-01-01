@@ -1,4 +1,6 @@
-# ReadingSpace
+# Kotoma
+
+*From Japanese koto (word) and koma (comic panel).*
 
 A fast, local-first **Manga and Light Novel reader** for **Windows** and **Android**. No account, no central server, no subscription. Your library, reading history, collections, and downloaded chapters stay directly on your own devices.
 
@@ -16,12 +18,12 @@ A fast, local-first **Manga and Light Novel reader** for **Windows** and **Andro
 
 ## Download and Install
 
-Grab the latest installers from the **[Releases](https://github.com/Yazechi/ReadingSpace/releases)** page:
+Grab the latest installers from the **[Releases](https://github.com/Yazechi/Kotoma/releases)** page:
 
 | Platform | File | Notes |
 | --- | --- | --- |
-| **Windows (10/11)** | `.msi` or `.exe` | Run the installer to install ReadingSpace |
-| **Android (8.0+)** | `.apk` | Open the file on your phone and allow installs from this source |
+| **Windows (10/11)** | `Kotoma_<version>-windows-x64-setup.exe` or `.msi` | Run the installer to install Kotoma |
+| **Android (8.0+)** | `Kotoma_<version>-android.apk` | Open the file on your phone and allow installs from this source |
 
 ---
 
@@ -64,13 +66,14 @@ Change the app appearance anytime from **Settings** or the sidebar theme button:
 
 ## Content Sources
 
-ReadingSpace connects directly to free public sources with no API key required. On desktop, covers and pages are fetched through a local built-in proxy so sites that restrict hotlinking load reliably.
+Kotoma connects directly to free public sources with no API key required. On desktop, covers and pages are fetched through a local built-in proxy with disk caching and real Data Saver downscaling so sites that restrict hotlinking load reliably.
 
 ### Manga
 | Source | Status | Notes |
 | --- | --- | --- |
 | **WeebCentral** | Primary default | Fast catalog, popular feed, full chapter lists |
 | **MangaKatana** | Fallback | Large English manga catalog |
+| **MangaPill** | Available | Fast HTML manga and manhwa source |
 | **MangaDex** | Optional | Official API; may be blocked by some ISPs |
 | **MangaHook** | Optional | Community mirror fallback; availability varies by network |
 
@@ -78,9 +81,10 @@ ReadingSpace connects directly to free public sources with no API key required. 
 | Source | Status | Notes |
 | --- | --- | --- |
 | **NovelBuddy** | Primary default | English web novels and light novels |
+| **FreeWebNovel** | Available | Large English light and web novel catalog |
 | **Project Gutenberg (Gutendex)** | Available | 70,000+ free public domain English books |
 | **Syosetu** | Available | Official Japanese web novel API with `<ruby>` support |
-| **Standard Ebooks** | Available | Cleanly formatted public domain classics (desktop) |
+| **Standard Ebooks** | Available | Cleanly formatted public domain classics |
 | **Royal Road** | Optional | May return Cloudflare challenges depending on your network |
 
 You can check live connectivity for every source inside **Settings > Sources & Health Check**.
@@ -93,8 +97,8 @@ You can check live connectivity for every source inside **Settings > Sources & H
 - **Import Your Own Files (Desktop)**: Import local `.cbz`, `.zip`, and `.epub` files from **Settings > Local Library Import**.
 - **Backups**: Export your entire library, reading progress, achievements, and settings as a single `.zip` file and restore it anytime.
 - **Data location**:
-  - **Windows**: `%APPDATA%/com.readingspace.app/readingspace/`
-  - **Android**: App internal storage under `readingspace/`
+  - **Windows**: `%APPDATA%/com.kotoma.app/kotoma/` (auto-migrates legacy `readingspace/`)
+  - **Android**: App internal storage under `kotoma/` (auto-migrates legacy `readingspace/`)
 
 ---
 
@@ -129,9 +133,9 @@ Sync your library and reading progress directly over your local Wi-Fi without cl
 ## Troubleshooting
 
 - **A source says "ISP Blocked" or "SSL error"**: Some internet providers block manga domains at the DNS/SSL level. Switch to **WeebCentral** or **MangaKatana** for manga, or use **NovelBuddy** / **Project Gutenberg** for novels.
-- **A source says "Cloudflare challenge"**: Sites like Royal Road sometimes block automated HTTP requests with Cloudflare. ReadingSpace does not bypass CAPTCHAs or anti-bot gates, so please switch to another available source in **Browse**.
+- **A source says "Cloudflare challenge"**: Sites like Royal Road sometimes block automated HTTP requests with Cloudflare. Kotoma does not bypass CAPTCHAs or anti-bot gates, so please switch to another available source in **Browse**.
 - **Images load slowly or fail**: Try enabling **Data Saver** in Settings, or check your connection and tap **Retry** inside the reader.
-- **LAN Sync cannot find my device**: Make sure both devices are on the same Wi-Fi (not a guest network with client isolation) and allow ReadingSpace through Windows Firewall on private networks.
+- **LAN Sync cannot find my device**: Make sure both devices are on the same Wi-Fi (not a guest network with client isolation) and allow Kotoma through Windows Firewall on private networks.
 
 ---
 
@@ -148,11 +152,17 @@ Most users should download prebuilt installers from the **Releases** page. If yo
 - **Android (`android/`)**: Requires JDK 17, Gradle 8.10+, and Android SDK 35.
   ```bash
   cd android
-  gradle assembleDebug
+  gradle assembleRelease
   ```
+
+---
+
+## Credits
+
+Created by **[Yazechi](https://github.com/Yazechi)** — Source code at **[Yazechi/Kotoma](https://github.com/Yazechi/Kotoma)**.
 
 ---
 
 ## Privacy and Disclaimer
 
-ReadingSpace is a personal, local-first reading client. It does not host or distribute copyrighted content; all online content is fetched directly from third-party public sources chosen by the user. Please support official authors, translators, and publishers whenever possible.
+Kotoma is a personal, local-first reading client. It does not host or distribute copyrighted content; all online content is fetched directly from third-party public sources chosen by the user. Please support official authors, translators, and publishers whenever possible.

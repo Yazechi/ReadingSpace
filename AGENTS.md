@@ -1,6 +1,6 @@
-# ReadingSpace — Project Rules & Session Handoff
+# Kotoma — Project Rules & Session Handoff
 
-This file is the source of truth for any AI agent or developer working on **ReadingSpace**. Read this before making any changes.
+This file is the source of truth for any AI agent or developer working on **Kotoma** (formerly ReadingSpace; from Japanese *koto* = word, *koma* = comic panel). Read this before making any changes.
 
 ## 1. Core Vision & Architecture
 - **Local-First, Database-Less**: Zero central server, zero SQLite/Postgres requirement. All user data (library, reading progress, collections/tags, history, achievements, settings, downloaded chapters) is stored as structured local JSON files + media/CBZ/EPUB files on disk.

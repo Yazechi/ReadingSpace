@@ -8,9 +8,15 @@ use tauri::{AppHandle, Manager};
 
 pub fn get_data_dir(app: &AppHandle) -> Result<PathBuf> {
     let base = app.path().app_data_dir()?;
-    let dir = base.join("readingspace");
+    let dir = base.join("kotoma");
     if !dir.exists() {
-        fs::create_dir_all(&dir)?;
+        let legacy = base.join("readingspace");
+        if legacy.exists() {
+            let _ = fs::rename(&legacy, &dir);
+        }
+        if !dir.exists() {
+            fs::create_dir_all(&dir)?;
+        }
     }
     Ok(dir)
 }
@@ -98,7 +104,7 @@ pub fn export_backup_zip(app: &AppHandle, target_path: Option<String>) -> Result
             .or_else(|_| app.path().document_dir())
             .unwrap_or_else(|_| dir.clone());
         let stamp = Local::now().format("%Y%m%d-%H%M%S");
-        base_dir.join(format!("readingspace-backup-{}.zip", stamp))
+        base_dir.join(format!("kotoma-backup-{}.zip", stamp))
     };
 
     if let Some(parent) = out_path.parent() {
